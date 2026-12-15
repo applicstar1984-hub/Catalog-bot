@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-بوت كتالوج بسيط على تلغرام - يعرض المنتجات بالصور والأسعار مع بحث وتواصل مع البائع.
+بوت كتالوج الآلات على تلغرام - الواجهة الجديدة (Préparation).
+
+البنية: القائمة الرئيسية ← Préparation ← الأقسام (اثنان في السطر) ← الآلات ← ملفات الآلة
+تُرسل الملفات كمستندات حقيقية (PDF وغيرها) بعد تحميلها من Google Drive.
 
 التشغيل:  python3 bot.py
-الإعدادات في config.json · المنتجات في products.json
+الإعدادات: متغيرات البيئة BOT_TOKEN و ADMIN_CHAT_ID (أو config.json)
+المنتجات: products.json
 """
 
+import asyncio
 import hashlib
 import html
+import io
 import json
 import logging
 import logging.handlers
@@ -19,8 +25,9 @@ import sys
 import unicodedata
 import warnings
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+import requests
 from telegram import (
     InlineKeyboardButton,
     InlineKeyboardMarkup,
@@ -29,7 +36,7 @@ from telegram import (
     Update,
 )
 from telegram.constants import ParseMode
-from telegram.error import Conflict, InvalidToken
+from telegram.error import BadRequest, Conflict, InvalidToken, RetryAfter
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -42,8 +49,6 @@ from telegram.ext import (
 
 BASE_DIR = Path(__file__).resolve().parent
 
-# على الاستضافة (Railway وغيرها) تُعطى المسارات عبر متغيرات البيئة،
-# وعلى الراسبيري تعمل القيم الافتراضية كما هي.
 CONFIG_PATH = Path(os.environ.get("CONFIG_FILE") or (BASE_DIR / "config.json"))
 PRODUCTS_PATH = Path(os.environ.get("PRODUCTS_FILE") or (BASE_DIR / "products.json"))
 LOG_PATH = Path(os.environ.get("LOG_FILE") or (BASE_DIR / "bot.log"))
@@ -92,9 +97,8 @@ logging.basicConfig(
     handlers=_log_handlers(),
 )
 logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("urllib3").setLevel(logging.WARNING)
 
-# تحذير معروف من python-telegram-bot بخصوص ConversationHandler مع الأزرار.
-# لا يعني مشكلة، نخفيه حتى تبقى شاشة التشغيل نظيفة.
 warnings.filterwarnings("ignore", message=".*per_message=False.*")
 log = logging.getLogger("catalog-bot")
 
@@ -108,11 +112,7 @@ def _env(name: str) -> str:
 
 
 def load_config() -> Dict[str, Any]:
-    """الإعدادات: متغيرات البيئة أولا (BOT_TOKEN و ADMIN_CHAT_ID)، ثم config.json.
-
-    على Railway يكفي المتغيران، ولا حاجة لوجود config.json أبدا.
-    على الراسبيري يعمل كل شيء من الملف كما كان.
-    """
+    """الإعدادات: متغيرات البيئة أولا (BOT_TOKEN و ADMIN_CHAT_ID)، ثم config.json."""
     file_config: Dict[str, Any] = {}
     if CONFIG_PATH.exists():
         try:
@@ -177,7 +177,7 @@ def id_key(product_id: Any) -> str:
 
 
 def clean_docs(raw: Any) -> List[Dict[str, str]]:
-    """ينظف قائمة ملفات المنتج: [{"title": "...", "url": "..."}]."""
+    """ينظف قائمة ملفات المنتج: [{"title": "...", "url": "...", "ext": "pdf"}]."""
     if not isinstance(raw, list):
         return []
     docs: List[Dict[str, str]] = []
@@ -285,6 +285,13 @@ class Store:
                 seen.append(cat)
         return seen
 
+    def ordered_categories(self) -> List[str]:
+        """ترتيب أقسام البائع كما يريدها، وأي قسم جديد يظهر في الآخر."""
+        present = self.categories()
+        ordered = [c for c in CATEGORY_ORDER if c in present]
+        ordered += [c for c in present if c not in ordered]
+        return ordered
+
     def in_category(self, category: str) -> List[Dict[str, Any]]:
         return [p for p in self.products if str(p.get("category") or "غير مصنف") == category]
 
@@ -337,69 +344,108 @@ def esc(text: Any) -> str:
     return html.escape(str(text if text is not None else ""), quote=False)
 
 
-def price_line(product: Dict[str, Any], currency: str) -> str:
-    """سطر السعر. فارغ إذا لم يكن للمنتج سعر (لا نعرض أي سطر)."""
-    price = str(product.get("price", "") or "").strip()
-    if not price:
-        return ""
-    if re.search(r"[\d]", price) and currency and currency not in price:
-        return f"السعر: {price} {currency}"
-    return f"السعر: {price}"
-
-
-def item_caption(product: Dict[str, Any], currency: str) -> str:
-    parts = [f"<b>{esc(product.get('name'))}</b>"]
-    price = price_line(product, currency)
-    if price:
-        parts.append(price)
-    desc = str(product.get("description", "") or "").strip()
-    if desc:
-        parts.append(esc(desc))
-    docs = product.get("docs") or []
-    if docs:
-        parts.append(f"📄 الملفات: {len(docs)}")
-    cat = str(product.get("category", "") or "").strip()
-    if cat:
-        parts.append(f"<i>التصنيف: {esc(cat)}</i>")
-    return "\n\n".join(parts)
-
-
-def item_button_label(product: Dict[str, Any]) -> str:
-    """اسم المنتج، ومع السعر فقط إذا كان له سعر."""
-    label = short_name(product)
-    price = str(product.get("price", "") or "").strip()
-    docs = len(product.get("docs") or [])
-    extra = []
-    if price:
-        extra.append(price)
-    if docs:
-        extra.append(f"📄 {docs}")
-    return f"{label} - {' · '.join(extra)}" if extra else label
-
-
-def short_name(product: Dict[str, Any], limit: int = 26) -> str:
+def short_name(product: Dict[str, Any], limit: int = 40) -> str:
     name = str(product.get("name", "بدون اسم")).strip()
     return name if len(name) <= limit else name[: limit - 1] + "…"
 
 
+# ---------------------------------------------------------------------------
+# أزرار الواجهة
+# ---------------------------------------------------------------------------
+BTN_PREP = "Préparation"
+BTN_CONTACT = "تواصل معنا"
+BTN_HELP = "ℹ️ مساعدة"
+BTN_MENU = "Menu Principal"
+
+# أقسام البائع بترتيبه هو (اثنان في السطر). أي قسم جديد يظهر تلقائيا في الآخر.
+CATEGORY_ORDER = [
+    "Catalog Press",
+    "SCHUNK-RAYCHEM",
+    "WINDWS STRIP-center strip",
+    "BT 288-188",
+    "kappa 350-330",
+    "SILICONE-TIPNG",
+    "Ulmer -C.O.M.I.L",
+    "end weld",
+    "waterprof(kapp5et kapp3)",
+    "dénudage US2600",
+    "KAPATIC",
+    "Skil",
+]
+
+DOC_ICONS = {
+    "pdf": "📄",
+    "xls": "📊",
+    "xlsx": "📊",
+    "csv": "📊",
+    "doc": "📝",
+    "docx": "📝",
+    "ppt": "📽️",
+    "pptx": "📽️",
+    "pps": "📽️",
+    "zip": "🗜️",
+}
+
+# حدود تلغرام: 50 ميغابايت للملف الواحد عبر البوت.
+MAX_FILE_BYTES = 50 * 1024 * 1024
+DOWNLOAD_TIMEOUT = (10, 120)
+HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
+    )
+}
+
+
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
+    """القائمة الرئيسية: Préparation ثم تواصل معنا (تبقى ظاهرة دائما)."""
     return ReplyKeyboardMarkup(
-        [
-            [KeyboardButton(BTN_CATALOG)],
-            [KeyboardButton(BTN_SEARCH), KeyboardButton(BTN_CONTACT)],
-            [KeyboardButton(BTN_HELP)],
-        ],
+        [[KeyboardButton(BTN_PREP)], [KeyboardButton(BTN_CONTACT)]],
         resize_keyboard=True,
         is_persistent=True,
     )
 
 
-BTN_CATALOG = "🛒 الكتالوج"
-BTN_SEARCH = "🔍 بحث"
-BTN_CONTACT = "📞 تواصل معنا"
-BTN_HELP = "ℹ️ مساعدة"
+def menu_kb(rows: Optional[List[List[InlineKeyboardButton]]] = None) -> InlineKeyboardMarkup:
+    """كل رسالة تحمل زر «Menu Principal» للرجوع إلى القائمة الرئيسية."""
+    out: List[List[InlineKeyboardButton]] = [list(r) for r in (rows or []) if r]
+    out.append([InlineKeyboardButton(f"🏠 {BTN_MENU}", callback_data="menu")])
+    return InlineKeyboardMarkup(out)
 
-MENU_BUTTONS = [BTN_CATALOG, BTN_SEARCH, BTN_CONTACT, BTN_HELP]
+
+def categories_keyboard(store: Store) -> InlineKeyboardMarkup:
+    """الأقسام: زرّان في كل سطر."""
+    rows: List[List[InlineKeyboardButton]] = []
+    row: List[InlineKeyboardButton] = []
+    for idx, cat in enumerate(store.ordered_categories()):
+        row.append(InlineKeyboardButton(cat, callback_data=f"cat:{idx}"))
+        if len(row) == 2:
+            rows.append(row)
+            row = []
+    if row:
+        rows.append(row)
+    if not rows:
+        rows.append([InlineKeyboardButton("لا توجد أقسام بعد", callback_data="noop")])
+    return menu_kb(rows)
+
+
+def machines_keyboard(store: Store, cat_idx: int) -> Tuple[str, Optional[InlineKeyboardMarkup]]:
+    """آلات قسم واحد: زر لكل آلة، ثم رجوع للأقسام."""
+    cats = store.ordered_categories()
+    if cat_idx < 0 or cat_idx >= len(cats):
+        return "", None
+    cat = cats[cat_idx]
+    items = store.in_category(cat)
+    rows: List[List[InlineKeyboardButton]] = []
+    for p in items:
+        docs = len(p.get("docs") or [])
+        label = short_name(p, 34)
+        if docs:
+            label = f"{label} · {docs} 📄"
+        rows.append([InlineKeyboardButton(label, callback_data=f"m:{id_key(p['id'])}")])
+    rows.append([InlineKeyboardButton("⬅️ الأقسام", callback_data="cats")])
+    text = f"<b>{esc(cat)}</b>\n{len(items)} آلة. اضغط على الآلة لتصلك ملفاتها."
+    return text, menu_kb(rows)
 
 
 def is_admin(update: Update, config: Dict[str, Any]) -> bool:
@@ -423,223 +469,366 @@ async def deny(update: Update) -> None:
 
 
 # ---------------------------------------------------------------------------
+# تحميل الملفات من Google Drive
+# ---------------------------------------------------------------------------
+_DRIVE_ID_RE = re.compile(r"/d/([A-Za-z0-9_-]{10,})|/folders/([A-Za-z0-9_-]{10,})|id=([A-Za-z0-9_-]{10,})")
+
+
+def drive_file_id(url: str) -> Optional[str]:
+    """يستخرج معرف الملف من رابط Drive من شكل .../file/d/<ID>/view."""
+    match = _DRIVE_ID_RE.search(str(url or ""))
+    if not match:
+        return None
+    return next((g for g in match.groups() if g), None)
+
+
+def drive_candidates(url: str) -> List[str]:
+    """روابط التحميل المباشر: الأول يغطي الملفات الكبيرة (صفحة التأكيد)، ثم الرابط كما هو."""
+    fid = drive_file_id(url)
+    urls: List[str] = []
+    if fid:
+        urls.append(f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t")
+        urls.append(f"https://drive.google.com/uc?export=download&id={fid}&confirm=t")
+    urls.append(str(url))
+    return urls
+
+
+def download_bytes(url: str, max_bytes: int = MAX_FILE_BYTES) -> Tuple[Optional[bytes], str]:
+    """يحمل ملفا من Drive إلى الذاكرة. يرجع (البيانات، رسالة الخطأ)."""
+    last_error = "تعذر التحميل"
+    for candidate in drive_candidates(url):
+        try:
+            with requests.get(
+                candidate, headers=HEADERS, stream=True, timeout=DOWNLOAD_TIMEOUT, allow_redirects=True
+            ) as resp:
+                if resp.status_code != 200:
+                    last_error = f"HTTP {resp.status_code}"
+                    continue
+                ctype = (resp.headers.get("content-type") or "").lower()
+                if "text/html" in ctype or "application/json" in ctype:
+                    last_error = "الرابط يعيد صفحة وليس ملفا"
+                    continue
+                length = (resp.headers.get("content-length") or "").strip()
+                if length.isdigit() and int(length) > max_bytes:
+                    return None, f"الحجم {int(length) // (1024 * 1024)} ميغا أكبر من حد تلغرام"
+                buf = bytearray()
+                for chunk in resp.iter_content(256 * 1024):
+                    if not chunk:
+                        continue
+                    buf.extend(chunk)
+                    if len(buf) > max_bytes:
+                        return None, "الحجم أكبر من حد تلغرام"
+                if not buf:
+                    last_error = "الملف فارغ"
+                    continue
+                return bytes(buf), ""
+        except requests.RequestException as exc:
+            last_error = f"{type(exc).__name__}: {str(exc)[:80]}"
+    return None, last_error
+
+
+def doc_extension(doc: Dict[str, Any]) -> str:
+    ext = str(doc.get("ext") or "").strip().lower()
+    if ext in DOC_ICONS:
+        return ext
+    title = str(doc.get("title") or "")
+    tail = title.rsplit(".", 1)[-1].strip().lower() if "." in title else ""
+    return tail if tail in DOC_ICONS else "pdf"
+
+
+def doc_filename(doc: Dict[str, Any]) -> str:
+    """اسم الملف المرسل = عنوان المستند (منظف) + الامتداد الصحيح."""
+    ext = doc_extension(doc)
+    title = str(doc.get("title") or "document")
+    title = re.sub(r"[\\/:*?\"<>|\r\n\t]+", "-", title)
+    title = re.sub(r"\s+", " ", title).strip(" .-")
+    title = title.rstrip("…").strip(" .-")  # عناوين مقصوصة في products.json
+    if title.lower().endswith("." + ext):
+        title = title[: -(len(ext) + 1)].strip(" .-")
+    title = title[:70].strip(" .-") or "document"
+    return f"{title}.{ext}"
+
+
+def doc_icon(doc: Dict[str, Any]) -> str:
+    return DOC_ICONS.get(doc_extension(doc), "📄")
+
+
+# ذاكرة مؤقتة داخل التشغيل فقط: نفس الملف لا ينزل مرتين، ونفس المستند لا يُرفع مرتين.
+DOC_CACHE: Dict[str, bytes] = {}
+DOC_CACHE_BYTES = 64 * 1024 * 1024
+FILE_ID_CACHE: Dict[str, str] = {}
+
+
+def _fetch_cached(doc: Dict[str, Any]) -> Tuple[Optional[bytes], str]:
+    """تحميل مع ذاكرة مؤقتة صغيرة حتى لا ننزل نفس الملف مرتين."""
+    url = str(doc.get("url"))
+    if url in DOC_CACHE:
+        return DOC_CACHE[url], ""
+    data, error = download_bytes(url)
+    if data is not None:
+        if sum(len(v) for v in DOC_CACHE.values()) + len(data) > DOC_CACHE_BYTES:
+            DOC_CACHE.clear()
+        DOC_CACHE[url] = data
+    return data, error
+
+
+async def send_document_message(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    product: Dict[str, Any],
+    doc: Dict[str, Any],
+    position: int,
+    total: int,
+) -> bool:
+    """يرسل مستندا واحدا. إذا فشل التحميل يرسل الرابط بدل أن يفشل المعالج."""
+    title = str(doc.get("title") or "ملف")
+    caption = f"{doc_icon(doc)} <b>{esc(title)}</b>\n{esc(product.get('name'))} · {position}/{total}"
+    markup = menu_kb()
+
+    url = str(doc.get("url"))
+    file_id = FILE_ID_CACHE.get(url)
+
+    if file_id:
+        try:
+            await context.bot.send_document(
+                chat_id=chat_id,
+                document=file_id,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+            )
+            return True
+        except RetryAfter as exc:
+            await asyncio.sleep(float(getattr(exc, "retry_after", 3)) + 0.5)
+            try:
+                await context.bot.send_document(
+                    chat_id=chat_id,
+                    document=file_id,
+                    caption=caption,
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=markup,
+                )
+                return True
+            except Exception as exc2:  # noqa: BLE001
+                log.warning("تعذر إعادة إرسال الملف المخزن %s: %s", title, exc2)
+                FILE_ID_CACHE.pop(url, None)
+        except Exception as exc:  # noqa: BLE001
+            log.info("معرف الملف المخزن لم يعد صالحا (%s): %s", title, exc)
+            FILE_ID_CACHE.pop(url, None)
+
+    data, error = await asyncio.to_thread(_fetch_cached, doc)
+    if data is None:
+        log.warning("تعذر تحميل %s (%s): %s", title, doc.get("url"), error)
+        await send_link_fallback(context, chat_id, product, doc, error, position, total)
+        return False
+
+    filename = doc_filename(doc)
+    try:
+        message = await context.bot.send_document(
+            chat_id=chat_id,
+            document=io.BytesIO(data),
+            filename=filename,
+            caption=caption,
+            parse_mode=ParseMode.HTML,
+            reply_markup=markup,
+        )
+    except RetryAfter as exc:
+        await asyncio.sleep(float(getattr(exc, "retry_after", 3)) + 0.5)
+        try:
+            message = await context.bot.send_document(
+                chat_id=chat_id,
+                document=io.BytesIO(data),
+                filename=filename,
+                caption=caption,
+                parse_mode=ParseMode.HTML,
+                reply_markup=markup,
+            )
+        except Exception as exc2:  # noqa: BLE001
+            log.error("تعذر إرسال الملف %s: %s", filename, exc2)
+            await send_link_fallback(context, chat_id, product, doc, str(exc2), position, total)
+            return False
+    except Exception as exc:  # noqa: BLE001
+        log.error("تعذر إرسال الملف %s: %s", filename, exc)
+        await send_link_fallback(context, chat_id, product, doc, str(exc), position, total)
+        return False
+
+    document = getattr(message, "document", None)
+    if document is not None and getattr(document, "file_id", None):
+        FILE_ID_CACHE[url] = document.file_id
+    return True
+
+
+async def send_link_fallback(
+    context: ContextTypes.DEFAULT_TYPE,
+    chat_id: int,
+    product: Dict[str, Any],
+    doc: Dict[str, Any],
+    reason: str,
+    position: int,
+    total: int,
+) -> None:
+    """بدل الفشل: نرسل رابط الملف مع وصف قصير."""
+    title = str(doc.get("title") or "ملف")
+    text = (
+        f"⚠️ تعذر تحميل «{esc(title)}» من الدرايف ({esc(reason)}).\n"
+        f"{esc(product.get('name'))} · {position}/{total}\n"
+        "افتحه من الرابط تحت:"
+    )
+    rows = [[InlineKeyboardButton(f"{doc_icon(doc)} {title[:40]}", url=str(doc.get("url")))]]
+    try:
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            reply_markup=menu_kb(rows),
+        )
+    except Exception as exc:  # noqa: BLE001
+        log.error("تعذر إرسال رسالة بديلة عن %s: %s", title, exc)
+
+
+# ---------------------------------------------------------------------------
 # واجهة الكتالوج
 # ---------------------------------------------------------------------------
 def welcome_text(config: Dict[str, Any], store: Store) -> str:
     return (
         f"أهلا بك في <b>{esc(config.get('shop_name'))}</b> 👋\n\n"
-        f"عندنا {len(store.all())} منتج في {len(store.categories())} تصنيف.\n"
-        "اختر من القائمة تحت: الكتالوج للتصفح، أو بحث للوصول لمنتج بسرعة."
+        f"عندنا {len(store.all())} آلة في {len(store.ordered_categories())} قسم.\n"
+        f"اضغط <b>{BTN_PREP}</b> لتصفح الأقسام، أو <b>{BTN_CONTACT}</b> للتواصل معنا."
     )
 
 
-def categories_keyboard(store: Store) -> InlineKeyboardMarkup:
-    rows = []
-    for idx, cat in enumerate(store.categories()):
-        count = len(store.in_category(cat))
-        rows.append([InlineKeyboardButton(f"{cat} ({count})", callback_data=f"c:{idx}")])
-    if not rows:
-        rows.append([InlineKeyboardButton("لا توجد منتجات بعد", callback_data="noop")])
-    return InlineKeyboardMarkup(rows)
-
-
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+async def send_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, text: Optional[str] = None) -> None:
+    """القائمة الرئيسية: لوحة الأزرار الثابتة + زر Menu Principal."""
     config = get_config(context)
     store = get_store(context)
-    await update.effective_message.reply_text(
-        welcome_text(config, store),
+    message = update.effective_message
+    if message is None and update.callback_query is not None:
+        message = update.callback_query.message
+    await message.reply_text(
+        text or welcome_text(config, store),
         parse_mode=ParseMode.HTML,
         reply_markup=main_menu_keyboard(),
     )
-    await show_categories(update, context)
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await send_main_menu(update, context)
 
 
 async def show_categories(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     store = get_store(context)
-    text = "اختر تصنيفا 👇" if store.all() else "الكتالوج فارغ حاليا. أضف منتجات من لوحة البائع."
+    text = (
+        f"<b>{BTN_PREP}</b>\nاختر القسم 👇"
+        if store.all()
+        else "الكتالوج فارغ حاليا. أضف آلات من لوحة البائع."
+    )
     markup = categories_keyboard(store)
-    if update.callback_query:
+    query = update.callback_query
+    if query:
+        await query.answer()
         try:
-            await update.callback_query.edit_message_text(text, reply_markup=markup)
-            await update.callback_query.answer()
+            await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
             return
-        except Exception:  # الرسالة السابقة كانت صورة مثلا
-            await update.callback_query.answer()
-    await update.effective_message.reply_text(text, reply_markup=markup)
+        except BadRequest as exc:
+            log.info("تعذر تعديل الرسالة (%s)، سأرسل قائمة جديدة.", exc)
+    await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
 
 
-async def show_category(update: Update, context: ContextTypes.DEFAULT_TYPE, index: int) -> None:
-    query = update.callback_query
+async def show_category(update: Update, context: ContextTypes.DEFAULT_TYPE, cat_idx: int) -> None:
     store = get_store(context)
-    cats = store.categories()
-    if index < 0 or index >= len(cats):
-        await query.answer("القائمة تغيرت، افتح الكتالوج من جديد.", show_alert=True)
+    text, markup = machines_keyboard(store, cat_idx)
+    query = update.callback_query
+    if markup is None:
+        if query:
+            await query.answer("القائمة تغيرت، افتح Préparation من جديد.", show_alert=True)
+        else:
+            await update.effective_message.reply_text("القائمة تغيرت، أرسل /start من جديد.")
         return
-    cat = cats[index]
-    items = store.in_category(cat)
-    rows = [
-        [InlineKeyboardButton(item_button_label(p), callback_data=f"p:{id_key(p['id'])}:{index}")]
-        for p in items
-    ]
-    rows.append([InlineKeyboardButton("⬅️ رجوع للتصنيفات", callback_data="home")])
-    text = f"<b>{esc(cat)}</b>\n{len(items)} منتج. اضغط على منتج لعرض صورته وتفاصيله."
-    await query.answer()
-    try:
-        await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
-    except Exception:
-        await query.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
+    if query:
+        await query.answer()
+        try:
+            await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
+            return
+        except BadRequest as exc:
+            log.info("تعذر تعديل الرسالة (%s)، سأرسل قائمة جديدة.", exc)
+    await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
 
 
-DOCS_PER_PAGE = 8
-
-DOC_ICONS = {
-    "pdf": "📄",
-    "xls": "📊",
-    "xlsx": "📊",
-    "csv": "📊",
-    "doc": "📝",
-    "docx": "📝",
-    "ppt": "📽️",
-    "pptx": "📽️",
-    "pps": "📽️",
-    "zip": "🗜️",
-}
-
-
-def docs_pages(product: Dict[str, Any]) -> int:
-    total = len(product.get("docs") or [])
-    return max(1, (total + DOCS_PER_PAGE - 1) // DOCS_PER_PAGE)
-
-
-def item_markup(product: Dict[str, Any], back_index: Optional[int] = None, page: int = 0) -> InlineKeyboardMarkup:
-    """أزرار بطاقة المنتج: ملفات PDF/الجداول كأزرار روابط، ثم التواصل والرجوع."""
-    docs = product.get("docs") or []
-    pages = docs_pages(product)
-    page = max(0, min(page, pages - 1))
-    back_token = "" if back_index is None else str(back_index)
-
-    rows: List[List[InlineKeyboardButton]] = []
-    if docs:
-        chunk = docs[page * DOCS_PER_PAGE : (page + 1) * DOCS_PER_PAGE]
-        for doc in chunk:
-            icon = DOC_ICONS.get(str(doc.get("ext", "")).lower(), "📄")
-            rows.append([InlineKeyboardButton(f"{icon} {doc['title']}", url=doc["url"])])
-        if pages > 1:
-            nav: List[InlineKeyboardButton] = []
-            if page > 0:
-                nav.append(
-                    InlineKeyboardButton(
-                        "⬅️ السابق", callback_data=f"d:{id_key(product['id'])}:{page - 1}:{back_token}"
-                    )
-                )
-            if page < pages - 1:
-                nav.append(
-                    InlineKeyboardButton(
-                        f"📄 المزيد ({page + 1}/{pages})",
-                        callback_data=f"d:{id_key(product['id'])}:{page + 1}:{back_token}",
-                    )
-                )
-            if nav:
-                rows.append(nav)
-
-    folder = str(product.get("folder", "") or "").strip()
-    if folder:
-        rows.append([InlineKeyboardButton("📂 كل الملفات في المجلد", url=folder)])
-
-    rows.append([InlineKeyboardButton("📞 تواصل معنا", callback_data=f"ask:{id_key(product['id'])}")])
-    back_cb = f"c:{back_index}" if back_index is not None else "home"
-    rows.append([InlineKeyboardButton("⬅️ رجوع", callback_data=back_cb)])
-    return InlineKeyboardMarkup(rows)
-
-
-async def send_item_card(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    product: Dict[str, Any],
-    back_index: Optional[int] = None,
-    page: int = 0,
-) -> None:
-    """يرسل بطاقة المنتج: صورة + اسم + وصف + سعر + ملفات + زر التواصل."""
-    config = get_config(context)
-    currency = config.get("currency", "درهم")
-    caption = item_caption(product, currency)
-    markup = item_markup(product, back_index, page)
-
-    image = str(product.get("image", "") or "").strip()
+async def send_machine_docs(update: Update, context: ContextTypes.DEFAULT_TYPE, product: Dict[str, Any]) -> None:
+    """يرسل ملفات الآلة كلها كمستندات حقيقية."""
+    query = update.callback_query
     chat_id = update.effective_chat.id
-    message = update.callback_query.message if update.callback_query else update.effective_message
-    bot = context.bot
-
-    async def fallback_text() -> None:
-        await message.reply_text(caption, parse_mode=ParseMode.HTML, reply_markup=markup, disable_web_page_preview=True)
-
-    if not image:
-        await fallback_text()
+    if query:
+        await query.answer("جاري إرسال الملفات…")
+    docs = product.get("docs") or []
+    name = str(product.get("name") or "آلة")
+    if not docs:
+        rows = [[InlineKeyboardButton("📞 تواصل معنا", callback_data="ask:0")]]
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=f"<b>{esc(name)}</b>\nلا توجد ملفات لهذه الآلة حاليا. تواصل معنا وسنرسلها لك.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=menu_kb(rows),
+        )
         return
 
-    try:
-        if image.startswith(("http://", "https://")):
-            await bot.send_photo(chat_id, photo=image, caption=caption, parse_mode=ParseMode.HTML, reply_markup=markup)
-        elif "/" in image or image.endswith((".jpg", ".jpeg", ".png", ".webp")):
-            path = Path(image) if Path(image).is_absolute() else BASE_DIR / image
-            with path.open("rb") as photo_file:
-                await bot.send_photo(chat_id, photo=photo_file, caption=caption, parse_mode=ParseMode.HTML, reply_markup=markup)
-        else:  # file_id من تلغرام
-            await bot.send_photo(chat_id, photo=image, caption=caption, parse_mode=ParseMode.HTML, reply_markup=markup)
-    except Exception as exc:
-        log.warning("تعذر إرسال صورة المنتج %s: %s", product.get("id"), exc)
-        await fallback_text()
+    cat = str(product.get("category") or "")
+    header_rows: List[List[InlineKeyboardButton]] = []
+    folder = str(product.get("folder") or "")
+    if folder:
+        header_rows.append([InlineKeyboardButton("📂 كل الملفات في المجلد", url=folder)])
+    header_rows.append([InlineKeyboardButton("📞 تواصل معنا", callback_data="ask:0")])
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=(
+            f"<b>{esc(name)}</b>\n<i>{esc(cat)}</i>\n\n"
+            f"جاري إرسال {len(docs)} ملف…"
+        ),
+        parse_mode=ParseMode.HTML,
+        reply_markup=menu_kb(header_rows),
+        disable_web_page_preview=True,
+    )
+
+    sent = 0
+    for position, doc in enumerate(docs, 1):
+        if await send_document_message(context, chat_id, product, doc, position, len(docs)):
+            sent += 1
+        await asyncio.sleep(0.4)  # تهدئة بسيطة حتى لا يرفض تلغرام الدفعة
+
+    log.info("أرسلت %d من %d ملفا للآلة %s", sent, len(docs), name)
 
 
-async def item_card_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """p:<id>:<back_index>  أو  p:<id>"""
-    query = update.callback_query
-    await query.answer()
-    parts = (query.data or "").split(":")
-    product = get_store(context).get(parts[1]) if len(parts) > 1 else None
-    if not product:
-        await query.message.reply_text("هذا المنتج لم يعد موجودا.")
-        return
-    back_index = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else None
-    await send_item_card(update, context, product, back_index)
-
-
-async def docs_page(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """تبديل صفحة الملفات على نفس البطاقة (المزيد / السابق)."""
-    query = update.callback_query
-    parts = (query.data or "").split(":")
-    product_id = parts[1] if len(parts) > 1 else ""
-    try:
-        page = int(parts[2])
-    except (IndexError, ValueError):
-        page = 0
-    back_token = parts[3] if len(parts) > 3 else ""
-
-    product = get_store(context).get(product_id)
-    if not product:
-        await query.answer("هذا المنتج لم يعد موجودا.", show_alert=True)
-        return
-    await query.answer()
-    back_index = int(back_token) if back_token.isdigit() else None
-    markup = item_markup(product, back_index, page)
-    try:
-        await query.edit_message_reply_markup(reply_markup=markup)
-    except Exception as exc:
-        log.info("تعذر تحديث أزرار الملفات (%s)، سأرسل البطاقة من جديد.", exc)
-        await send_item_card(update, context, product, back_index, page)
-
-
-async def button_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+# ---------------------------------------------------------------------------
+# توجيه أزرار الواجهة (inline)
+# ---------------------------------------------------------------------------
+async def catalog_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     data = query.data or ""
     if data == "noop":
         await query.answer()
         return
-    if data == "home":
+    if data == "menu":
+        await query.answer()
+        await send_main_menu(update, context)
+        return
+    if data == "cats":
         await show_categories(update, context)
         return
-    if data.startswith("c:"):
-        await show_category(update, context, int(data.split(":", 1)[1] or 0))
+    if data.startswith("cat:"):
+        try:
+            cat_idx = int(data.split(":", 1)[1])
+        except (IndexError, ValueError):
+            await query.answer("زر غير معروف.", show_alert=True)
+            return
+        await show_category(update, context, cat_idx)
+        return
+    if data.startswith("m:"):
+        product = get_store(context).get(data.split(":", 1)[1])
+        if not product:
+            await query.answer("هذه الآلة لم تعد موجودة.", show_alert=True)
+            return
+        await send_machine_docs(update, context, product)
         return
     await query.answer()
 
@@ -653,19 +842,15 @@ async def do_search(update: Update, context: ContextTypes.DEFAULT_TYPE, query_te
     hits = store.search(query_text)
     if not hits:
         await message.reply_text(
-            f"لم أجد أي منتج فيه «{query_text}».\n"
-            "جرب كلمة أقصر، أو تصفح الكتالوج من القائمة تحت."
+            f"لم أجد أي آلة فيها «{query_text}».\n"
+            f"جرب كلمة أقصر، أو اضغط {BTN_PREP} لتصفح الأقسام.",
+            reply_markup=main_menu_keyboard(),
         )
         return
-    if len(hits) <= 3:
-        await message.reply_text(f"وجدت {len(hits)} منتج:", reply_markup=main_menu_keyboard())
-        for product in hits:
-            await send_item_card(update, context, product)
-        return
-    rows = [[InlineKeyboardButton(short_name(p), callback_data=f"p:{id_key(p['id'])}")] for p in hits[:20]]
+    rows = [[InlineKeyboardButton(short_name(p, 34), callback_data=f"m:{id_key(p['id'])}")] for p in hits[:20]]
     await message.reply_text(
-        f"وجدت {len(hits)} منتج. اختر واحدا:",
-        reply_markup=InlineKeyboardMarkup(rows),
+        f"وجدت {len(hits)} آلة. اختر واحدة لتصلك ملفاتها:",
+        reply_markup=menu_kb(rows),
     )
 
 
@@ -673,37 +858,42 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     text = " ".join(context.args).strip() if context.args else ""
     if not text:
         await update.effective_message.reply_text(
-            "اكتب اسم المنتج الذي تبحث عنه، مثال:\n/search compressor\n\n"
-            "أو اكتب الاسم مباشرة هنا بدون الأمر."
+            "اكتب اسم الآلة الذي تبحث عنه، مثال:\n/search Minic\n\n"
+            "أو اكتب الاسم مباشرة هنا بدون الأمر.",
+            reply_markup=main_menu_keyboard(),
         )
         return
     await do_search(update, context, text)
 
 
 async def text_search(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await do_search(update, context, update.effective_message.text or "")
+    text = (update.effective_message.text or "").strip()
+    if not text:
+        return
+    await do_search(update, context, text)
 
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     config = get_config(context)
     lines = [
         "<b>كيف تستعمل البوت</b>",
-        f"{BTN_CATALOG} - تصفح المنتجات حسب التصنيف.",
-        f"{BTN_SEARCH} - ابحث باسم المنتج، أو اكتب الاسم مباشرة.",
-        f"{BTN_CONTACT} - أرسل سؤالك للبائع.",
+        f"<b>{BTN_PREP}</b> - تصفح الأقسام ثم الآلات ثم ملفاتها.",
+        f"<b>{BTN_CONTACT}</b> - أرسل سؤالك للبائع.",
+        f"<b>{BTN_MENU}</b> - الرجوع إلى القائمة الرئيسية من أي شاشة.",
+        "/search - بحث سريع باسم الآلة (أو اكتب الاسم مباشرة).",
         "/start - إعادة القائمة من البداية.",
     ]
     if is_admin(update, config):
         lines += [
             "",
             "<b>لوحة البائع</b>",
-            "/addproduct - إضافة منتج جديد.",
-            "/delproduct - حذف منتج.",
+            "/addproduct - إضافة آلة جديدة.",
+            "/delproduct - حذف آلة.",
             "/myid - يظهر رقم محادثتك (لـ admin_chat_id).",
             "/export - يرسل لك ملف products.json (نسخة احتياطية).",
         ]
     await update.effective_message.reply_text(
-        "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=main_menu_keyboard()
+        "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=menu_kb()
     )
 
 
@@ -715,11 +905,13 @@ async def myid(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         lines.append(f"رقم حسابك (user_id): <code>{user.id}</code>")
         if user.username:
             lines.append(f"معرفك: @{esc(user.username)}")
-    await update.effective_message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+    await update.effective_message.reply_text(
+        "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=menu_kb()
+    )
 
 
 async def export_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """يرسل ملف المنتجات للبائع (نسخة احتياطية، أو لنقلها إلى GitHub)."""
+    """يرسل ملف المنتجات للبائع (نسخة احتياطية)."""
     if not is_admin(update, get_config(context)):
         await deny(update)
         return
@@ -731,16 +923,21 @@ async def export_products(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 document=handle,
                 filename="products.json",
                 caption="هذه نسخة من منتجاتك الحالية. احتفظ بها، أو استعملها لتحديث الملف على GitHub.",
+                reply_markup=menu_kb(),
             )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         log.error("تعذر إرسال ملف المنتجات: %s", exc)
-        await update.effective_message.reply_text("تعذر إرسال الملف. حاول مرة أخرى.")
+        await update.effective_message.reply_text(
+            "تعذر إرسال الملف. حاول مرة أخرى.", reply_markup=menu_kb()
+        )
 
 
 # ---------------------------------------------------------------------------
 # التواصل مع البائع
 # ---------------------------------------------------------------------------
 (ASK_MESSAGE,) = range(1)
+
+MENU_TEXTS = {BTN_PREP, BTN_CONTACT, BTN_MENU, BTN_HELP}
 
 
 async def ask_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -758,7 +955,9 @@ async def ask_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await update.effective_message.reply_text(
         f"{head}{esc(intro)}\n\nأرسل رسالتك الآن، أو /cancel للرجوع.",
         parse_mode=ParseMode.HTML,
-        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ إلغاء", callback_data="ask_cancel")]]),
+        reply_markup=InlineKeyboardMarkup(
+            [[InlineKeyboardButton("❌ إلغاء", callback_data="ask_cancel")]]
+        ),
     )
     return ASK_MESSAGE
 
@@ -768,6 +967,21 @@ async def ask_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
     message = update.effective_message
     user = update.effective_user
     text = (message.text or "").strip()
+
+    # لو ضغط العميل زر قائمة أثناء الكتابة، نخرجه من محادثة البائع بدل إرسال كلمة الزر.
+    if text == BTN_CONTACT:
+        await message.reply_text("أرسل رسالتك الآن، أو /cancel للرجوع.")
+        return ASK_MESSAGE
+    if text in MENU_TEXTS:
+        context.user_data.pop("ask_product", None)
+        if text == BTN_PREP:
+            await show_categories(update, context)
+        elif text == BTN_HELP:
+            await help_command(update, context)
+        else:
+            await send_main_menu(update, context)
+        return ConversationHandler.END
+
     if not text:
         await message.reply_text("أرسل رسالة نصية من فضلك، أو /cancel للرجوع.")
         return ASK_MESSAGE
@@ -782,28 +996,32 @@ async def ask_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         f"🆔 رقم الحساب: <code>{user.id}</code>",
     ]
     if product_name:
-        lines.append(f"📦 المنتج: {esc(product_name)}")
-    lines += ["", "💬 <b>الرسالة:</b>", esc(text), "", f'للرد مباشرة: <a href="tg://user?id={user.id}">افتح محادثة العميل</a>']
+        lines.append(f"🚜 الآلة: {esc(product_name)}")
+    lines += [
+        "",
+        "💬 <b>الرسالة:</b>",
+        esc(text),
+        "",
+        f'للرد مباشرة: <a href="tg://user?id={user.id}">افتح محادثة العميل</a>',
+    ]
     admin_text = "\n".join(lines)
 
     sent = False
     try:
         await context.bot.send_message(config["admin_chat_id"], admin_text, parse_mode=ParseMode.HTML)
         sent = True
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         log.error("تعذر إرسال رسالة العميل للبائع: %s", exc)
-    if message.text and len(message.text) > 3500:
-        await message.reply_text("رسالتك طويلة، سأرسلها كما هي.")
 
     if sent:
         await message.reply_text(
             "✅ وصلت رسالتك إلى البائع، وسيتواصل معك قريبا. شكرا لك!",
-            reply_markup=main_menu_keyboard(),
+            reply_markup=menu_kb(),
         )
     else:
         await message.reply_text(
             "⚠️ لم أتمكن من إيصال رسالتك الآن. تحقق أن البائع ضبط admin_chat_id بشكل صحيح، أو حاول بعد قليل.",
-            reply_markup=main_menu_keyboard(),
+            reply_markup=menu_kb(),
         )
     context.user_data.pop("ask_product", None)
     return ConversationHandler.END
@@ -812,15 +1030,15 @@ async def ask_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
 async def ask_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if update.callback_query:
         await update.callback_query.answer()
-        await update.callback_query.message.reply_text("تم الإلغاء.", reply_markup=main_menu_keyboard())
+        await update.callback_query.message.reply_text("تم الإلغاء.", reply_markup=menu_kb())
     else:
-        await update.effective_message.reply_text("تم الإلغاء.", reply_markup=main_menu_keyboard())
+        await update.effective_message.reply_text("تم الإلغاء.", reply_markup=menu_kb())
     context.user_data.pop("ask_product", None)
     return ConversationHandler.END
 
 
 # ---------------------------------------------------------------------------
-# لوحة البائع: إضافة وحذف المنتجات
+# لوحة البائع: إضافة وحذف الآلات
 # ---------------------------------------------------------------------------
 NAME, CATEGORY, PRICE, DESC, PHOTO, CONFIRM = range(1, 7)
 
@@ -831,7 +1049,7 @@ async def add_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return ConversationHandler.END
     context.user_data["new"] = {}
     await update.effective_message.reply_text(
-        "➕ <b>منتج جديد</b>\n\nالخطوة 1 من 5: اكتب <b>اسم</b> المنتج.\n"
+        "➕ <b>آلة جديدة</b>\n\nالخطوة 1 من 5: اكتب <b>اسم</b> الآلة.\n"
         "للتوقف في أي وقت: /cancel",
         parse_mode=ParseMode.HTML,
     )
@@ -847,10 +1065,10 @@ async def add_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         await update.effective_message.reply_text("الاسم طويل جدا (120 حرفا كحد أقصى). اختصره.")
         return NAME
     context.user_data["new"]["name"] = name
-    cats = get_store(context).categories()
-    hint = ("التصنيفات الموجودة: " + "، ".join(cats)) if cats else "لا توجد تصنيفات بعد."
+    cats = get_store(context).ordered_categories()
+    hint = ("الأقسام الموجودة: " + "، ".join(cats)) if cats else "لا توجد أقسام بعد."
     await update.effective_message.reply_text(
-        f"الخطوة 2 من 5: اكتب <b>التصنيف</b> (مثال: ضواغط، مضخات، أدوات).\n{hint}",
+        f"الخطوة 2 من 5: اكتب <b>القسم</b> (نفس اسم أحد الأقسام حتى تصير الآلة في مكانها).\n{hint}",
         parse_mode=ParseMode.HTML,
     )
     return CATEGORY
@@ -879,7 +1097,7 @@ async def add_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def add_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["new"]["description"] = (update.effective_message.text or "").strip()[:800]
     await update.effective_message.reply_text(
-        "الخطوة 5 من 5: أرسل <b>صورة</b> المنتج.\n"
+        "الخطوة 5 من 5: أرسل <b>صورة</b> الآلة.\n"
         "أو أرسل رابط صورة، أو /skip بدون صورة.",
         parse_mode=ParseMode.HTML,
     )
@@ -909,7 +1127,7 @@ async def skip_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def skip_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.setdefault("new", {})["description"] = ""
     await update.effective_message.reply_text(
-        "تمام.\n\nالخطوة 5 من 5: أرسل <b>صورة</b> المنتج، أو رابط صورة، أو /skip.",
+        "تمام.\n\nالخطوة 5 من 5: أرسل <b>صورة</b> الآلة، أو رابط صورة، أو /skip.",
         parse_mode=ParseMode.HTML,
     )
     return PHOTO
@@ -918,6 +1136,24 @@ async def skip_desc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 async def skip_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.setdefault("new", {})["image"] = ""
     return await add_show_confirm(update, context)
+
+
+def item_caption(product: Dict[str, Any], currency: str) -> str:
+    """نص بطاقة الآلة (يستعمله التأكيد في لوحة البائع)."""
+    parts = [f"<b>{esc(product.get('name'))}</b>"]
+    price = str(product.get("price", "") or "").strip()
+    if price:
+        parts.append(f"السعر: {price} {currency}" if currency and currency not in price else f"السعر: {price}")
+    desc = str(product.get("description", "") or "").strip()
+    if desc:
+        parts.append(esc(desc))
+    docs = product.get("docs") or []
+    if docs:
+        parts.append(f"📄 الملفات: {len(docs)}")
+    cat = str(product.get("category", "") or "").strip()
+    if cat:
+        parts.append(f"<i>القسم: {esc(cat)}</i>")
+    return "\n\n".join(parts)
 
 
 async def add_show_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -951,8 +1187,8 @@ async def add_save(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     saved = get_store(context).add(product)
     context.user_data.pop("new", None)
     await query.message.reply_text(
-        f"✅ تم حفظ المنتج «{saved['name']}».\nسيظهر للعملاء في الكتالوج مباشرة.",
-        reply_markup=main_menu_keyboard(),
+        f"✅ تم حفظ الآلة «{saved['name']}».\nستظهر للعملاء في قسمها مباشرة.",
+        reply_markup=menu_kb(),
     )
     return ConversationHandler.END
 
@@ -973,14 +1209,14 @@ async def del_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     store = get_store(context)
     if not store.all():
-        await update.effective_message.reply_text("لا توجد منتجات لحذفها.")
+        await update.effective_message.reply_text("لا توجد آلات لحذفها.")
         return
     rows = [
         [InlineKeyboardButton(f"❌ {short_name(p, 34)}", callback_data=f"del:{id_key(p['id'])}")]
         for p in store.all()
     ]
     await update.effective_message.reply_text(
-        "اختر المنتج الذي تريد حذفه:", reply_markup=InlineKeyboardMarkup(rows)
+        "اختر الآلة التي تريد حذفها:", reply_markup=InlineKeyboardMarkup(rows)
     )
 
 
@@ -992,14 +1228,14 @@ async def del_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     product = get_store(context).get(query.data.split(":", 1)[1])
     if not product:
-        await query.message.reply_text("هذا المنتج غير موجود أصلا.")
+        await query.message.reply_text("هذه الآلة غير موجودة أصلا.")
         return
     await query.message.reply_text(
         f"تأكيد حذف «{product['name']}»؟",
         reply_markup=InlineKeyboardMarkup(
             [
                 [
-                    InlineKeyboardButton("نعم، احذفه", callback_data=f"delok:{id_key(product['id'])}"),
+                    InlineKeyboardButton("نعم، احذفها", callback_data=f"delok:{id_key(product['id'])}"),
                     InlineKeyboardButton("لا، رجوع", callback_data="delno:0"),
                 ]
             ]
@@ -1017,9 +1253,9 @@ async def del_do(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     product = get_store(context).get(product_id)
     name = product["name"] if product else product_id
     if get_store(context).delete(product_id):
-        await query.message.reply_text(f"🗑️ تم حذف «{name}».")
+        await query.message.reply_text(f"🗑️ تم حذف «{name}».", reply_markup=menu_kb())
     else:
-        await query.message.reply_text("لم أجد المنتج، ربما حُذف من قبل.")
+        await query.message.reply_text("لم أجد الآلة، ربما حُذفت من قبل.")
 
 
 async def del_no(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1028,18 +1264,18 @@ async def del_no(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 # ---------------------------------------------------------------------------
-# توجيه أزرار القائمة
+# توجيه أزرار لوحة المفاتيح (نص)
 # ---------------------------------------------------------------------------
 async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (update.effective_message.text or "").strip()
-    if text == BTN_CATALOG:
+    if text == BTN_PREP:
         await show_categories(update, context)
-    elif text == BTN_SEARCH:
-        await update.effective_message.reply_text(
-            "اكتب اسم المنتج الذي تبحث عنه في الرسالة التالية.", reply_markup=main_menu_keyboard()
-        )
+    elif text == BTN_MENU:
+        await send_main_menu(update, context)
     elif text == BTN_HELP:
         await help_command(update, context)
+    else:  # BTN_CONTACT يدخل محادثة البائع قبل هذا المعالج
+        await send_main_menu(update, context)
 
 
 # ---------------------------------------------------------------------------
@@ -1050,9 +1286,10 @@ async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     try:
         if isinstance(update, Update) and update.effective_message:
             await update.effective_message.reply_text(
-                "حدث خطأ غير متوقع. حاول مرة أخرى أو اكتب /start."
+                "حدث خطأ غير متوقع. حاول مرة أخرى أو اكتب /start.",
+                reply_markup=menu_kb(),
             )
-    except Exception:
+    except Exception:  # noqa: BLE001
         pass
 
 
@@ -1113,14 +1350,12 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CallbackQueryHandler(del_confirm, pattern=r"^del:"))
     application.add_handler(CallbackQueryHandler(del_do, pattern=r"^delok:"))
     application.add_handler(CallbackQueryHandler(del_no, pattern=r"^delno:"))
-    application.add_handler(CallbackQueryHandler(item_card_router, pattern=r"^p:"))
-    application.add_handler(CallbackQueryHandler(docs_page, pattern=r"^d:"))
-    application.add_handler(CallbackQueryHandler(button_router))
+    application.add_handler(CallbackQueryHandler(catalog_router))
     application.add_handler(
         MessageHandler(
             filters.Regex(
                 "^(?:"
-                + "|".join(re.escape(b) for b in (BTN_CATALOG, BTN_SEARCH, BTN_HELP))
+                + "|".join(re.escape(b) for b in (BTN_PREP, BTN_MENU, BTN_HELP))
                 + ")$"
             ),
             menu_router,
@@ -1157,10 +1392,10 @@ def main() -> None:
     _seed_products_file()
     store = Store(PRODUCTS_PATH)
     log.info(
-        "بدء %s - %d منتج في %d تصنيف. البائع: %s",
+        "بدء %s - %d آلة في %d قسم. البائع: %s",
         config.get("shop_name"),
         len(store.all()),
-        len(store.categories()),
+        len(store.ordered_categories()),
         config.get("admin_chat_id"),
     )
     application = build_application(config, store)
@@ -1169,15 +1404,14 @@ def main() -> None:
         application.run_polling(allowed_updates=Update.ALL_TYPES, drop_pending_updates=True)
     except InvalidToken:
         log.error(
-            "الرمز (bot_token) غير صحيح. افتح config.json وتأكد أنك لصقت الرمز كاملا "
-            "من BotFather، بدون فراغات وبدون علامات تنصيص.\n"
-            "إذا كنت على Railway، راجع المتغير BOT_TOKEN في تبويب Variables."
+            "الرمز (bot_token) غير صحيح. راجع المتغير BOT_TOKEN في تبويب Variables على Railway، "
+            "أو bot_token في config.json."
         )
         raise SystemExit(1)
     except Conflict:
         log.error(
             "البوت يعمل في نسخة أخرى بنفس الرمز.\n"
-            "أوقف النسخة القديمة أولا: systemctl stop catalog-bot  أو اخرج من screen، ثم أعد التشغيل."
+            "أوقف النسخة القديمة أولا، ثم أعد التشغيل."
         )
         raise SystemExit(1)
 
