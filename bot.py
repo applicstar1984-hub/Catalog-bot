@@ -365,6 +365,11 @@ BTN_CONTACT = "تواصل معنا"
 BTN_HELP = "ℹ️ مساعدة"
 BTN_MENU = "Menu Principal"
 
+# أقسام الكتالوج الكبرى في الويب (Préparation الآن، ثم La coupe وFormation).
+# كل آلة تنتمي لقسم عبر المفتاح "section" في products.json، والافتراضي Préparation.
+SECTION_ORDER = ["Préparation", "La coupe", "Formation"]
+SECTION_DEFAULT = BTN_PREP
+
 # أقسام البائع بترتيبه هو (اثنان في السطر). أي قسم جديد يظهر تلقائيا في الآخر.
 CATEGORY_ORDER = [
     "Catalog Press",
@@ -1408,7 +1413,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v1";
+const CACHE = "catalog-v2";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -1488,6 +1493,7 @@ def catalog_payload() -> Dict[str, Any]:
                 "id": str(p.get("id") or p.get("name")),
                 "name": " ".join(str(p.get("name", "")).split())[:80],
                 "category": str(p.get("category") or "غير مصنف"),
+                "section": str(p.get("section") or SECTION_DEFAULT),
                 "folder": clean_folder(p.get("folder")),
                 "docs": docs,
             }
@@ -1507,12 +1513,38 @@ def catalog_payload() -> Dict[str, Any]:
             {"name": cat, "machines": len(in_cat), "docs": sum(len(m["docs"]) for m in in_cat)}
         )
 
+    sections: List[Dict[str, Any]] = []
+    known_sections = list(SECTION_ORDER)
+    for sec in known_sections:
+        inside = [m for m in machines if m["section"] == sec]
+        sections.append(
+            {
+                "name": sec,
+                "machines": len(inside),
+                "docs": sum(len(m["docs"]) for m in inside),
+                "ready": bool(inside),
+            }
+        )
+    for m in machines:
+        if m["section"] not in known_sections:
+            known_sections.append(m["section"])
+            inside = [x for x in machines if x["section"] == m["section"]]
+            sections.append(
+                {
+                    "name": m["section"],
+                    "machines": len(inside),
+                    "docs": sum(len(x["docs"]) for x in inside),
+                    "ready": True,
+                }
+            )
+
     payload = {
         "name": _WEB_META.get("name") or "Catalogue",
         "updated": int(mtime or 0),
         "totalMachines": len(machines),
         "totalDocs": sum(len(m["docs"]) for m in machines),
         "categories": categories,
+        "sections": sections,
         "machines": machines,
     }
     with _WEB_LOCK:
@@ -1696,6 +1728,20 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .empty{text-align:center; color:var(--muted); font-size:14px; padding:26px 10px}
 .foot{text-align:center; color:#8a99a8; font-size:11.5px; padding:10px 16px 26px}
 .load{text-align:center; color:var(--muted); padding:40px 10px; font-size:14px}
+.backbtn{
+  flex:0 0 auto; width:36px; height:36px; border-radius:10px; border:1px solid #22344a;
+  background:#132133; color:#fff; font-size:18px; line-height:1; display:none; cursor:pointer; padding:0;
+}
+.backbtn.on{display:block}
+.secgrid{display:grid; grid-template-columns:1fr; gap:12px; margin-bottom:22px}
+.sec-card{padding:18px 16px; min-height:98px}
+.sec-card b{font-size:19px}
+.sec-card small{margin-top:8px; font-size:12.5px}
+.sec-card.off{opacity:.7}
+.cathead{display:flex; align-items:baseline; justify-content:space-between; gap:10px;
+  margin:18px 2px 10px; padding-top:8px; border-top:1px solid var(--line)}
+.cathead:first-child{border-top:0; margin-top:2px; padding-top:0}
+.cathead span{font-size:11.5px; font-weight:600; letter-spacing:0; text-transform:none; color:var(--muted); white-space:nowrap}
 @media (min-width:620px){ .grid{grid-template-columns:repeat(3,1fr)} }
 @media (prefers-color-scheme:dark){
   :root{--bg:#0d1420; --card:#141d2b; --ink:#e8eef6; --muted:#93a4b7; --line:#243246; --accent-soft:#0f2b38}
@@ -1708,6 +1754,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 <body>
 <header>
   <div class="brand">
+    <button id="back" class="backbtn" type="button" aria-label="Retour">&#8592;</button>
     <span class="logo" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h11M4 18h7"/></svg>
     </span>
@@ -1716,31 +1763,36 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
       <p id="sub">Chargement…</p>
     </div>
   </div>
-  <div class="search">
+  <div class="search" id="searchWrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Machine ou fichier…" aria-label="Rechercher">
     <button id="clear" type="button" aria-label="Effacer">×</button>
   </div>
 </header>
 <main>
-  <h2 class="sec" id="catTitle">Catégories</h2>
-  <section class="grid" id="cats" aria-label="Catégories"></section>
-  <h2 class="sec" id="listTitle">Machines</h2>
-  <section id="list" aria-live="polite"><div class="load">Chargement du catalogue…</div></section>
+  <h2 class="sec" id="secTitle">Sections</h2>
+  <section class="secgrid" id="secs" aria-label="Sections"></section>
+  <div id="catalog" hidden>
+    <h2 class="sec" id="listTitle">Machines</h2>
+    <section id="list" aria-live="polite"><div class="load">Chargement…</div></section>
+  </div>
 </main>
 <div class="foot">__FOOT__</div>
 <noscript><div class="empty">Activez JavaScript pour voir le catalogue.</div></noscript>
 <script>
 (function(){
   "use strict";
-  var data = null, activeCat = null, openIds = Object.create(null);
+  var data = null, activeSection = null, openIds = Object.create(null);
   var qEl = document.getElementById("q"),
       clearEl = document.getElementById("clear"),
-      catsEl = document.getElementById("cats"),
+      secsEl = document.getElementById("secs"),
+      secTitle = document.getElementById("secTitle"),
+      catalogEl = document.getElementById("catalog"),
       listEl = document.getElementById("list"),
       subEl = document.getElementById("sub"),
-      catTitle = document.getElementById("catTitle"),
-      listTitle = document.getElementById("listTitle");
+      listTitle = document.getElementById("listTitle"),
+      backEl = document.getElementById("back"),
+      searchWrap = document.getElementById("searchWrap");
 
   function norm(s){
     return String(s == null ? "" : s).toLowerCase()
@@ -1784,41 +1836,51 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     e = String(e || "").toUpperCase().slice(0, 4);
     return e || "FILE";
   }
+  function secOf(m){ return m.section || "Préparation"; }
 
-  function render(){
-    if (!data) return;
+  function renderSections(){
+    var secs = data.sections || [], html = "", i, s, meta;
+    for (i = 0; i < secs.length; i++){
+      s = secs[i];
+      meta = s.ready
+        ? s.machines + " machine" + (s.machines > 1 ? "s" : "") + " · " + s.docs + " fichier" + (s.docs > 1 ? "s" : "")
+        : "Bientôt";
+      html += '<button class="cat sec-card' + (s.ready ? "" : " off") + '" type="button" data-sec="' + esc(s.name) + '">'
+        + '<b>' + esc(s.name) + '</b><small>' + esc(meta) + '</small></button>';
+    }
+    secsEl.innerHTML = html || '<div class="empty">Aucune section</div>';
+    subEl.textContent = data.totalMachines + " machines · " + data.totalDocs + " fichiers";
+  }
+
+  function renderList(){
     var qs = tokens(qEl.value);
-    var byCat = Object.create(null), order = [], i, m;
-    for (i = 0; i < data.categories.length; i++){ byCat[data.categories[i].name] = []; order.push(data.categories[i].name); }
+    var machines = [], i, m, d;
     for (i = 0; i < data.machines.length; i++){
       m = data.machines[i];
+      if (secOf(m) === activeSection) machines.push(m);
+    }
+    var byCat = Object.create(null), order = [];
+    for (i = 0; i < machines.length; i++){
+      m = machines[i];
       if (!byCat[m.category]){ byCat[m.category] = []; order.push(m.category); }
       byCat[m.category].push(m);
     }
 
-    var catHtml = "", listHtml = "", shownCats = 0, shownMachines = 0, shownDocs = 0;
+    var listHtml = "", shownM = 0, shownD = 0;
     for (var c = 0; c < order.length; c++){
-      var cat = order[c], list = byCat[cat] || [], cm = [], cd = 0, cmDocs = 0;
+      var cat = order[c], list = byCat[cat], cm = [], cd = 0;
       for (i = 0; i < list.length; i++){
         m = list[i];
         var nameHit = matches(hay(m.name + " " + m.category), qs);
-        var docs = m.docs || [], keep = [], d;
+        var docs = m.docs || [], keep = [];
         for (d = 0; d < docs.length; d++){
           if (!qs.length || nameHit || matches(hay(docs[d].title), qs)) keep.push(docs[d]);
         }
-        if (!qs.length || keep.length || nameHit){
-          cm.push({m: m, docs: keep});
-          cd += keep.length;
-        }
+        if (!qs.length || keep.length || nameHit){ cm.push({m: m, docs: keep}); cd += keep.length; }
       }
-      if (!cm.length){ continue; }
-      shownCats++;
-      catHtml += '<button class="cat' + (activeCat === cat ? ' on' : '') + '" type="button" data-cat="' + esc(cat) + '">'
-        + '<b>' + esc(cat) + '</b><small>' + cm.length + ' machine' + (cm.length > 1 ? 's' : '')
-        + ' · ' + cd + ' fichier' + (cd > 1 ? 's' : '') + '</small></button>';
-
-      if (activeCat && cat !== activeCat) continue;
-      listHtml += '<h2 class="sec" style="margin-top:16px">' + esc(cat) + '</h2>';
+      if (!cm.length) continue;
+      listHtml += '<h2 class="sec cathead">' + esc(cat) + '<span>' + cm.length + ' machine' + (cm.length > 1 ? 's' : '')
+        + ' · ' + cd + ' fichier' + (cd > 1 ? 's' : '') + '</span></h2>';
       for (i = 0; i < cm.length; i++){
         var item = cm[i], mm = item.m, docs2 = item.docs;
         var open = (qs.length && docs2.length) || openIds[mm.id];
@@ -1837,35 +1899,73 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
           + '<summary><span class="mname">' + esc(mm.name) + '</span>'
           + '<span class="count">' + nd + ' fichier' + (nd > 1 ? 's' : '') + '</span></summary>'
           + '<div class="docs">' + (rows || '<div class="empty">Aucun fichier</div>') + folder + '</div></details>';
-        shownMachines++; shownDocs += docs2.length;
+        shownM++; shownD += docs2.length;
       }
     }
 
-    if (!shownCats){
-      catsEl.innerHTML = qs.length ? '' : '<div class="empty">Aucune catégorie</div>';
-      catsEl.style.display = qs.length ? 'none' : '';
-      catTitle.style.display = qs.length ? 'none' : '';
+    if (!listHtml){
+      listEl.innerHTML = qs.length
+        ? '<div class="empty">Aucun résultat pour « ' + esc(qEl.value.trim()) + ' »</div>'
+        : '<div class="empty">Bientôt — les fichiers de cette section arrivent.</div>';
     } else {
-      catsEl.innerHTML = catHtml;
-      catsEl.style.display = '';
-      catTitle.style.display = '';
+      listEl.innerHTML = listHtml;
     }
-    listEl.innerHTML = listHtml || '<div class="empty">Aucun résultat pour « ' + esc(qEl.value.trim()) + ' »</div>';
-    listTitle.textContent = activeCat ? activeCat : (qs.length ? 'Résultats' : 'Machines');
-    if (qs.length || activeCat){
-      subEl.textContent = shownMachines + ' machine' + (shownMachines > 1 ? 's' : '') + ' · ' + shownDocs + ' fichier' + (shownDocs > 1 ? 's' : '');
+    listTitle.textContent = "Résultats";
+    listTitle.style.display = qs.length ? "" : "none";
+    if (qs.length){
+      subEl.textContent = shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
+    } else if (!shownM){
+      subEl.textContent = activeSection + " · Bientôt";
     } else {
-      subEl.textContent = data.totalMachines + ' machines · ' + data.totalDocs + ' fichiers';
+      subEl.textContent = activeSection + " · " + shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
     }
   }
 
-  catsEl.addEventListener("click", function(ev){
-    var btn = ev.target.closest(".cat");
-    if (!btn || !btn.dataset.cat) return;
-    activeCat = (activeCat === btn.dataset.cat) ? null : btn.dataset.cat;
-    render();
-    if (activeCat) listTitle.scrollIntoView({behavior: "smooth", block: "start"});
+  function setHash(name){
+    try {
+      if (name) { if (location.hash !== "#" + encodeURIComponent(name)) location.hash = encodeURIComponent(name); }
+      else if (location.hash) { history.replaceState(null, "", location.pathname + location.search); }
+    } catch (e) {}
+  }
+
+  function showSections(){
+    activeSection = null;
+    setHash(null);
+    backEl.classList.remove("on");
+    searchWrap.style.display = "none";
+    secsEl.hidden = false;
+    secTitle.hidden = false;
+    catalogEl.hidden = true;
+    qEl.value = ""; clearEl.classList.remove("on");
+    renderSections();
+    window.scrollTo(0, 0);
+  }
+
+  function showSection(name){
+    activeSection = name;
+    setHash(name);
+    backEl.classList.add("on");
+    searchWrap.style.display = "";
+    secsEl.hidden = true;
+    secTitle.hidden = true;
+    catalogEl.hidden = false;
+    qEl.value = ""; clearEl.classList.remove("on");
+    renderList();
+    window.scrollTo(0, 0);
+  }
+
+  function render(){
+    if (!data) return;
+    if (activeSection) renderList(); else renderSections();
+  }
+
+  secsEl.addEventListener("click", function(ev){
+    var btn = ev.target.closest("[data-sec]");
+    if (!btn) return;
+    showSection(btn.dataset.sec);
   });
+
+  backEl.addEventListener("click", function(){ showSections(); });
 
   listEl.addEventListener("toggle", function(ev){
     var d = ev.target;
@@ -1876,10 +1976,10 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   qEl.addEventListener("input", function(){
     clearEl.classList.toggle("on", qEl.value.length > 0);
     if (t) clearTimeout(t);
-    t = setTimeout(render, 110);
+    t = setTimeout(renderList, 110);
   });
   clearEl.addEventListener("click", function(){
-    qEl.value = ""; clearEl.classList.remove("on"); activeCat = null; render(); qEl.focus();
+    qEl.value = ""; clearEl.classList.remove("on"); renderList(); qEl.focus();
   });
 
   function load(){
@@ -1888,10 +1988,17 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
       .then(function(json){
         data = json;
         if (json.name) { document.title = json.name; }
-        render();
+        if (!data.sections || !data.sections.length){
+          data.sections = [{name: "Préparation", machines: data.totalMachines, docs: data.totalDocs, ready: true}];
+        }
+        var want = "";
+        try { want = decodeURIComponent((location.hash || "").replace(/^#/, "")); } catch (e) { want = ""; }
+        var known = false, k;
+        for (k = 0; k < data.sections.length; k++){ if (data.sections[k].name === want){ known = true; break; } }
+        if (want && known) showSection(want); else showSections();
       })
       .catch(function(){
-        listEl.innerHTML = '<div class="empty">تعذر تحميل الكتالوج. تحقق من الاتصال ثم أعد المحاولة.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">Réessayer</button></div>';
+        secsEl.innerHTML = '<div class="empty">تعذر تحميل الكتالوج. تحقق من الاتصال ثم أعد المحاولة.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">Réessayer</button></div>';
         subEl.textContent = "Hors ligne";
       });
   }
