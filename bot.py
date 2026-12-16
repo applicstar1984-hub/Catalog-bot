@@ -1413,7 +1413,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v2";
+const CACHE = "catalog-v3";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -1782,7 +1782,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 <script>
 (function(){
   "use strict";
-  var data = null, activeSection = null, openIds = Object.create(null);
+  var data = null, activeSection = null, activeCat = null, openIds = Object.create(null);
   var qEl = document.getElementById("q"),
       clearEl = document.getElementById("clear"),
       secsEl = document.getElementById("secs"),
@@ -1852,73 +1852,119 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     subEl.textContent = data.totalMachines + " machines · " + data.totalDocs + " fichiers";
   }
 
-  function renderList(){
-    var qs = tokens(qEl.value);
-    var machines = [], i, m, d;
+  function sectionMachines(){
+    var out = [], i, m;
     for (i = 0; i < data.machines.length; i++){
       m = data.machines[i];
-      if (secOf(m) === activeSection) machines.push(m);
+      if (secOf(m) === activeSection) out.push(m);
     }
-    var byCat = Object.create(null), order = [];
+    return out;
+  }
+
+  function catRank(name){
+    var cats = data.categories || [], i;
+    for (i = 0; i < cats.length; i++){ if (cats[i].name === name) return i; }
+    return 9999;
+  }
+
+  function catIndex(machines){
+    var byCat = Object.create(null), order = [], i, m;
     for (i = 0; i < machines.length; i++){
       m = machines[i];
-      if (!byCat[m.category]){ byCat[m.category] = []; order.push(m.category); }
-      byCat[m.category].push(m);
+      if (!byCat[m.category]){ byCat[m.category] = {name: m.category, machines: 0, docs: 0}; order.push(m.category); }
+      byCat[m.category].machines++;
+      byCat[m.category].docs += (m.docs || []).length;
     }
+    order.sort(function(a, b){ return catRank(a) - catRank(b); });
+    return {byCat: byCat, order: order};
+  }
 
-    var listHtml = "", shownM = 0, shownD = 0;
-    for (var c = 0; c < order.length; c++){
-      var cat = order[c], list = byCat[cat], cm = [], cd = 0;
-      for (i = 0; i < list.length; i++){
-        m = list[i];
+  function renderCategoryCards(){
+    var cl = catIndex(sectionMachines()), html = "", i, c;
+    for (i = 0; i < cl.order.length; i++){
+      c = cl.byCat[cl.order[i]];
+      html += '<button class="cat" type="button" data-cat="' + esc(c.name) + '">'
+        + '<b>' + esc(c.name) + '</b><small>' + c.machines + ' machine' + (c.machines > 1 ? 's' : '')
+        + ' · ' + c.docs + ' fichier' + (c.docs > 1 ? 's' : '') + '</small></button>';
+    }
+    listEl.innerHTML = '<section class="grid" aria-label="Groupes">' + html + '</section>';
+  }
+
+  function machineBlock(mm, docs2, open){
+    var rows = "", d, doc;
+    for (d = 0; d < docs2.length; d++){
+      doc = docs2[d];
+      rows += '<a class="doc" href="' + esc(doc.url) + '" target="_blank" rel="noopener noreferrer">'
+        + '<span class="ext' + extClass(doc.ext) + '">' + esc(extLabel(doc.ext)) + '</span>'
+        + '<span class="dtitle">' + esc(doc.title) + '</span><span class="go">↗</span></a>';
+    }
+    var folder = mm.folder ? '<a class="folder" href="' + esc(mm.folder) + '" target="_blank" rel="noopener noreferrer">'
+      + '<svg class="ficon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+      + 'Ouvrir le dossier Drive</a>' : '';
+    var nd = (mm.docs || []).length;
+    return '<details class="machine" data-id="' + esc(mm.id) + '"' + (open ? ' open' : '') + '>'
+      + '<summary><span class="mname">' + esc(mm.name) + '</span>'
+      + '<span class="count">' + nd + ' fichier' + (nd > 1 ? 's' : '') + '</span></summary>'
+      + '<div class="docs">' + (rows || '<div class="empty">Aucun fichier</div>') + folder + '</div></details>';
+  }
+
+  function renderMachines(qs){
+    var machines = sectionMachines(), cl = catIndex(machines), listHtml = "", shownM = 0, shownD = 0, i, c, m, d, mm, docs, keep;
+    for (c = 0; c < cl.order.length; c++){
+      var cat = cl.order[c];
+      if (!qs.length && activeCat && cat !== activeCat) continue;
+      var inCat = [], cd = 0;
+      for (i = 0; i < machines.length; i++){
+        m = machines[i];
+        if (m.category !== cat) continue;
         var nameHit = matches(hay(m.name + " " + m.category), qs);
-        var docs = m.docs || [], keep = [];
+        docs = m.docs || []; keep = [];
         for (d = 0; d < docs.length; d++){
           if (!qs.length || nameHit || matches(hay(docs[d].title), qs)) keep.push(docs[d]);
         }
-        if (!qs.length || keep.length || nameHit){ cm.push({m: m, docs: keep}); cd += keep.length; }
+        if (!qs.length || keep.length || nameHit){ inCat.push({m: m, docs: keep}); cd += keep.length; }
       }
-      if (!cm.length) continue;
-      listHtml += '<h2 class="sec cathead">' + esc(cat) + '<span>' + cm.length + ' machine' + (cm.length > 1 ? 's' : '')
+      if (!inCat.length) continue;
+      listHtml += '<h2 class="sec cathead">' + esc(cat) + '<span>' + inCat.length + ' machine' + (inCat.length > 1 ? 's' : '')
         + ' · ' + cd + ' fichier' + (cd > 1 ? 's' : '') + '</span></h2>';
-      for (i = 0; i < cm.length; i++){
-        var item = cm[i], mm = item.m, docs2 = item.docs;
-        var open = (qs.length && docs2.length) || openIds[mm.id];
-        var rows = "";
-        for (d = 0; d < docs2.length; d++){
-          var doc = docs2[d];
-          rows += '<a class="doc" href="' + esc(doc.url) + '" target="_blank" rel="noopener noreferrer">'
-            + '<span class="ext' + extClass(doc.ext) + '">' + esc(extLabel(doc.ext)) + '</span>'
-            + '<span class="dtitle">' + esc(doc.title) + '</span><span class="go">↗</span></a>';
-        }
-        var folder = mm.folder ? '<a class="folder" href="' + esc(mm.folder) + '" target="_blank" rel="noopener noreferrer">'
-          + '<svg class="ficon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
-          + 'Ouvrir le dossier Drive</a>' : '';
-        var nd = (mm.docs || []).length;
-        listHtml += '<details class="machine" data-id="' + esc(mm.id) + '"' + (open ? ' open' : '') + '>'
-          + '<summary><span class="mname">' + esc(mm.name) + '</span>'
-          + '<span class="count">' + nd + ' fichier' + (nd > 1 ? 's' : '') + '</span></summary>'
-          + '<div class="docs">' + (rows || '<div class="empty">Aucun fichier</div>') + folder + '</div></details>';
-        shownM++; shownD += docs2.length;
+      for (i = 0; i < inCat.length; i++){
+        mm = inCat[i].m;
+        var open = (qs.length && inCat[i].docs.length) || openIds[mm.id];
+        listHtml += machineBlock(mm, inCat[i].docs, open);
+        shownM++; shownD += inCat[i].docs.length;
       }
     }
-
-    if (!listHtml){
-      listEl.innerHTML = qs.length
-        ? '<div class="empty">Aucun résultat pour « ' + esc(qEl.value.trim()) + ' »</div>'
-        : '<div class="empty">Bientôt — les fichiers de cette section arrivent.</div>';
-    } else {
-      listEl.innerHTML = listHtml;
-    }
+    listEl.innerHTML = listHtml || (qs.length
+      ? '<div class="empty">Aucun résultat pour « ' + esc(qEl.value.trim()) + ' »</div>'
+      : '<div class="empty">Aucune machine dans ce groupe.</div>');
     listTitle.textContent = "Résultats";
     listTitle.style.display = qs.length ? "" : "none";
     if (qs.length){
       subEl.textContent = shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
     } else if (!shownM){
-      subEl.textContent = activeSection + " · Bientôt";
+      subEl.textContent = activeCat + " · aucune machine";
     } else {
-      subEl.textContent = activeSection + " · " + shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
+      subEl.textContent = activeCat + " · " + shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
     }
+  }
+
+  function renderSection(){
+    var machines = sectionMachines(), i, nd = 0;
+    for (i = 0; i < machines.length; i++) nd += (machines[i].docs || []).length;
+    var qs = tokens(qEl.value);
+    if (!qs.length && !activeCat){
+      renderCategoryCards();
+      listTitle.style.display = "none";
+      subEl.textContent = activeSection + " · " + machines.length + " machines · " + nd + " fichiers";
+      return;
+    }
+    if (!machines.length && !qs.length){
+      listEl.innerHTML = '<div class="empty">Bientôt — les fichiers de cette section arrivent.</div>';
+      listTitle.style.display = "none";
+      subEl.textContent = activeSection + " · Bientôt";
+      return;
+    }
+    renderMachines(qs);
   }
 
   function setHash(name){
@@ -1930,6 +1976,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 
   function showSections(){
     activeSection = null;
+    activeCat = null;
     setHash(null);
     backEl.classList.remove("on");
     searchWrap.style.display = "none";
@@ -1943,6 +1990,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 
   function showSection(name){
     activeSection = name;
+    activeCat = null;
     setHash(name);
     backEl.classList.add("on");
     searchWrap.style.display = "";
@@ -1950,13 +1998,13 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     secTitle.hidden = true;
     catalogEl.hidden = false;
     qEl.value = ""; clearEl.classList.remove("on");
-    renderList();
+    renderSection();
     window.scrollTo(0, 0);
   }
 
   function render(){
     if (!data) return;
-    if (activeSection) renderList(); else renderSections();
+    if (activeSection) renderSection(); else renderSections();
   }
 
   secsEl.addEventListener("click", function(ev){
@@ -1965,7 +2013,19 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     showSection(btn.dataset.sec);
   });
 
-  backEl.addEventListener("click", function(){ showSections(); });
+  listEl.addEventListener("click", function(ev){
+    var btn = ev.target.closest("[data-cat]");
+    if (!btn) return;
+    activeCat = btn.dataset.cat;
+    qEl.value = ""; clearEl.classList.remove("on");
+    renderSection();
+    window.scrollTo(0, 0);
+  });
+
+  backEl.addEventListener("click", function(){
+    if (activeSection && activeCat){ activeCat = null; qEl.value = ""; clearEl.classList.remove("on"); renderSection(); window.scrollTo(0, 0); return; }
+    showSections();
+  });
 
   listEl.addEventListener("toggle", function(ev){
     var d = ev.target;
@@ -1976,10 +2036,10 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   qEl.addEventListener("input", function(){
     clearEl.classList.toggle("on", qEl.value.length > 0);
     if (t) clearTimeout(t);
-    t = setTimeout(renderList, 110);
+    t = setTimeout(function(){ if (activeSection) renderSection(); }, 110);
   });
   clearEl.addEventListener("click", function(){
-    qEl.value = ""; clearEl.classList.remove("on"); renderList(); qEl.focus();
+    qEl.value = ""; clearEl.classList.remove("on"); if (activeSection) renderSection(); qEl.focus();
   });
 
   function load(){
