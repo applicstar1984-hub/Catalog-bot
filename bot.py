@@ -27,13 +27,14 @@ import shutil
 import struct
 import sys
 import threading
+import time
 import unicodedata
 import warnings
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import requests
 from telegram import (
@@ -169,7 +170,7 @@ def load_config() -> Dict[str, Any]:
             "إذا رفعت هذا الملف إلى GitHub فاحذف الرمز منه واتركه في Variables فقط."
         )
 
-    config.setdefault("shop_name", "متجر الآلات")
+    config["shop_name"] = str(_env("SHOP_NAME") or file_config.get("shop_name") or "Aounik2").strip() or "Aounik2"
     config.setdefault("currency", "درهم")
     config.setdefault("contact_intro", "اكتب سؤالك أو طلبك هنا وسيصل إلى البائع مباشرة.")
     return config
@@ -1413,7 +1414,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v3";
+const CACHE = "catalog-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -1426,10 +1427,7 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== location.origin) return;
-  if (url.pathname === "/api/catalog") {
-    e.respondWith(fetch(req).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(req, cp)); return r; }).catch(() => caches.match(req)));
-    return;
-  }
+  if (url.pathname.indexOf("/api/") === 0) return;
   if (req.mode === "navigate") {
     e.respondWith(fetch(req).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put("/", cp)); return r; }).catch(() => caches.match("/")));
     return;
@@ -1742,6 +1740,16 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   margin:18px 2px 10px; padding-top:8px; border-top:1px solid var(--line)}
 .cathead:first-child{border-top:0; margin-top:2px; padding-top:0}
 .cathead span{font-size:11.5px; font-weight:600; letter-spacing:0; text-transform:none; color:var(--muted); white-space:nowrap}
+.fcard{display:flex;align-items:center;gap:11px;text-align:left}
+.fcard b{font-size:15px;flex:1 1 auto}
+.fico{width:36px;height:36px;flex:0 0 36px;border-radius:11px;display:grid;place-items:center}
+.fico svg{width:19px;height:19px}
+.fchev{flex:0 0 auto;color:#94a3b8;font-size:16px;line-height:1}
+.doc.col{border-left:3px solid transparent}
+
+.fcard small{margin-top:4px}
+.crumb{font-size:11.5px; color:var(--muted); margin:0 2px 12px; word-break:break-word}
+.fileshead{margin:18px 2px 8px}
 @media (min-width:620px){ .grid{grid-template-columns:repeat(3,1fr)} }
 @media (prefers-color-scheme:dark){
   :root{--bg:#0d1420; --card:#141d2b; --ink:#e8eef6; --muted:#93a4b7; --line:#243246; --accent-soft:#0f2b38}
@@ -1765,69 +1773,61 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   </div>
   <div class="search" id="searchWrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Machine ou fichier…" aria-label="Rechercher">
+    <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Rechercher…" aria-label="Rechercher">
     <button id="clear" type="button" aria-label="Effacer">×</button>
   </div>
 </header>
 <main>
-  <h2 class="sec" id="secTitle">Sections</h2>
-  <section class="secgrid" id="secs" aria-label="Sections"></section>
-  <div id="catalog" hidden>
-    <h2 class="sec" id="listTitle">Machines</h2>
-    <section id="list" aria-live="polite"><div class="load">Chargement…</div></section>
-  </div>
+  <h2 class="sec" id="title">Sections</h2>
+  <div class="crumb" id="crumb"></div>
+  <section class="grid" id="folders" aria-label="dossiers"></section>
+  <h2 class="sec fileshead" id="filesTitle" hidden>Fichiers</h2>
+  <section id="files" aria-live="polite"></section>
 </main>
 <div class="foot">__FOOT__</div>
 <noscript><div class="empty">Activez JavaScript pour voir le catalogue.</div></noscript>
 <script>
 (function(){
   "use strict";
-  var data = null, activeSection = null, activeCat = null, openIds = Object.create(null);
+  var stack = [], cache = Object.create(null), openFiles = Object.create(null);
   var qEl = document.getElementById("q"),
       clearEl = document.getElementById("clear"),
-      secsEl = document.getElementById("secs"),
-      secTitle = document.getElementById("secTitle"),
-      catalogEl = document.getElementById("catalog"),
-      listEl = document.getElementById("list"),
-      subEl = document.getElementById("sub"),
-      listTitle = document.getElementById("listTitle"),
       backEl = document.getElementById("back"),
+      subEl = document.getElementById("sub"),
+      titleEl = document.getElementById("title"),
+      crumbEl = document.getElementById("crumb"),
+      foldersEl = document.getElementById("folders"),
+      filesEl = document.getElementById("files"),
+      filesTitle = document.getElementById("filesTitle"),
       searchWrap = document.getElementById("searchWrap");
 
-  function norm(s){
-    return String(s == null ? "" : s).toLowerCase()
-      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
-      .replace(/[\u0640]/g, "")
-      .replace(/[أإآٱ]/g, "ا").replace(/[ىی]/g, "ي")
-      .replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
-      .replace(/[’'`´]/g, " ");
-  }
-  function tokens(s){
-    var parts = norm(s).split(/[^0-9a-z\u0600-\u06ff]+/), out = [], i, w;
-    for (i = 0; i < parts.length; i++){
-      w = parts[i];
-      if (!w) continue;
-      if (w.length > 3 && w.slice(0, 2) === "ال") w = w.slice(2);
-      out.push(w);
-    }
-    return out;
-  }
-  function hay(t){ return tokens(t); }
-  function matches(haystack, qs){
-    for (var i = 0; i < qs.length; i++){
-      var hit = false;
-      for (var j = 0; j < haystack.length; j++){
-        if (haystack[j].indexOf(qs[i]) !== -1){ hit = true; break; }
-      }
-      if (!hit) return false;
-    }
-    return true;
-  }
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
       return ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c];
     });
   }
+  function norm(s){
+    return String(s == null ? "" : s).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[أإآٱ]/g, "ا").replace(/[ىی]/g, "ي").replace(/ة/g, "ه")
+      .replace(/[’'`´]/g, " ");
+  }
+  var PALETTE = ["#38bdf8", "#a78bfa", "#f472b6", "#34d399", "#fbbf24", "#60a5fa", "#22d3ee", "#c084fc", "#fb7185", "#4ade80"];
+  function palette(name){
+    var s = 0, i;
+    for (i = 0; i < name.length; i++) s = (s * 31 + name.charCodeAt(i)) % 100000;
+    return PALETTE[s % PALETTE.length];
+  }
+  function typeColor(ext){
+    ext = String(ext || "").toLowerCase();
+    if (ext === "pdf") return "#ef4444";
+    if (ext === "xls" || ext === "xlsx" || ext === "csv") return "#22c55e";
+    if (ext === "doc" || ext === "docx") return "#3b82f6";
+    if (ext === "ppt" || ext === "pptx" || ext === "pps") return "#f97316";
+    if (ext === "zip" || ext === "rar") return "#a855f7";
+    return "#64748b";
+  }
+
   function extClass(e){
     e = String(e || "").toLowerCase();
     return /^[a-z0-9]{1,5}$/.test(e) ? " " + e : "";
@@ -1836,234 +1836,98 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     e = String(e || "").toUpperCase().slice(0, 4);
     return e || "FILE";
   }
-  function secOf(m){ return m.section || "Préparation"; }
-
-  function renderSections(){
-    var secs = data.sections || [], html = "", i, s, meta;
-    for (i = 0; i < secs.length; i++){
-      s = secs[i];
-      meta = s.ready
-        ? s.machines + " machine" + (s.machines > 1 ? "s" : "") + " · " + s.docs + " fichier" + (s.docs > 1 ? "s" : "")
-        : "Bientôt";
-      html += '<button class="cat sec-card' + (s.ready ? "" : " off") + '" type="button" data-sec="' + esc(s.name) + '">'
-        + '<b>' + esc(s.name) + '</b><small>' + esc(meta) + '</small></button>';
-    }
-    secsEl.innerHTML = html || '<div class="empty">Aucune section</div>';
-    subEl.textContent = data.totalMachines + " machines · " + data.totalDocs + " fichiers";
-  }
-
-  function sectionMachines(){
-    var out = [], i, m;
-    for (i = 0; i < data.machines.length; i++){
-      m = data.machines[i];
-      if (secOf(m) === activeSection) out.push(m);
-    }
-    return out;
-  }
-
-  function catRank(name){
-    var cats = data.categories || [], i;
-    for (i = 0; i < cats.length; i++){ if (cats[i].name === name) return i; }
-    return 9999;
-  }
-
-  function catIndex(machines){
-    var byCat = Object.create(null), order = [], i, m;
-    for (i = 0; i < machines.length; i++){
-      m = machines[i];
-      if (!byCat[m.category]){ byCat[m.category] = {name: m.category, machines: 0, docs: 0}; order.push(m.category); }
-      byCat[m.category].machines++;
-      byCat[m.category].docs += (m.docs || []).length;
-    }
-    order.sort(function(a, b){ return catRank(a) - catRank(b); });
-    return {byCat: byCat, order: order};
-  }
-
-  function renderCategoryCards(){
-    var cl = catIndex(sectionMachines()), html = "", i, c;
-    for (i = 0; i < cl.order.length; i++){
-      c = cl.byCat[cl.order[i]];
-      html += '<button class="cat" type="button" data-cat="' + esc(c.name) + '">'
-        + '<b>' + esc(c.name) + '</b><small>' + c.machines + ' machine' + (c.machines > 1 ? 's' : '')
-        + ' · ' + c.docs + ' fichier' + (c.docs > 1 ? 's' : '') + '</small></button>';
-    }
-    listEl.innerHTML = '<section class="grid" aria-label="Groupes">' + html + '</section>';
-  }
-
-  function machineBlock(mm, docs2, open){
-    var rows = "", d, doc;
-    for (d = 0; d < docs2.length; d++){
-      doc = docs2[d];
-      rows += '<a class="doc" href="' + esc(doc.url) + '" target="_blank" rel="noopener noreferrer">'
-        + '<span class="ext' + extClass(doc.ext) + '">' + esc(extLabel(doc.ext)) + '</span>'
-        + '<span class="dtitle">' + esc(doc.title) + '</span><span class="go">↗</span></a>';
-    }
-    var folder = mm.folder ? '<a class="folder" href="' + esc(mm.folder) + '" target="_blank" rel="noopener noreferrer">'
-      + '<svg class="ficon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
-      + 'Ouvrir le dossier Drive</a>' : '';
-    var nd = (mm.docs || []).length;
-    return '<details class="machine" data-id="' + esc(mm.id) + '"' + (open ? ' open' : '') + '>'
-      + '<summary><span class="mname">' + esc(mm.name) + '</span>'
-      + '<span class="count">' + nd + ' fichier' + (nd > 1 ? 's' : '') + '</span></summary>'
-      + '<div class="docs">' + (rows || '<div class="empty">Aucun fichier</div>') + folder + '</div></details>';
-  }
-
-  function renderMachines(qs){
-    var machines = sectionMachines(), cl = catIndex(machines), listHtml = "", shownM = 0, shownD = 0, i, c, m, d, mm, docs, keep;
-    for (c = 0; c < cl.order.length; c++){
-      var cat = cl.order[c];
-      if (!qs.length && activeCat && cat !== activeCat) continue;
-      var inCat = [], cd = 0;
-      for (i = 0; i < machines.length; i++){
-        m = machines[i];
-        if (m.category !== cat) continue;
-        var nameHit = matches(hay(m.name + " " + m.category), qs);
-        docs = m.docs || []; keep = [];
-        for (d = 0; d < docs.length; d++){
-          if (!qs.length || nameHit || matches(hay(docs[d].title), qs)) keep.push(docs[d]);
-        }
-        if (!qs.length || keep.length || nameHit){ inCat.push({m: m, docs: keep}); cd += keep.length; }
-      }
-      if (!inCat.length) continue;
-      listHtml += '<h2 class="sec cathead">' + esc(cat) + '<span>' + inCat.length + ' machine' + (inCat.length > 1 ? 's' : '')
-        + ' · ' + cd + ' fichier' + (cd > 1 ? 's' : '') + '</span></h2>';
-      for (i = 0; i < inCat.length; i++){
-        mm = inCat[i].m;
-        var open = (qs.length && inCat[i].docs.length) || openIds[mm.id];
-        listHtml += machineBlock(mm, inCat[i].docs, open);
-        shownM++; shownD += inCat[i].docs.length;
-      }
-    }
-    listEl.innerHTML = listHtml || (qs.length
-      ? '<div class="empty">Aucun résultat pour « ' + esc(qEl.value.trim()) + ' »</div>'
-      : '<div class="empty">Aucune machine dans ce groupe.</div>');
-    listTitle.textContent = "Résultats";
-    listTitle.style.display = qs.length ? "" : "none";
-    if (qs.length){
-      subEl.textContent = shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
-    } else if (!shownM){
-      subEl.textContent = activeCat + " · aucune machine";
-    } else {
-      subEl.textContent = activeCat + " · " + shownM + " machine" + (shownM > 1 ? "s" : "") + " · " + shownD + " fichier" + (shownD > 1 ? "s" : "");
-    }
-  }
-
-  function renderSection(){
-    var machines = sectionMachines(), i, nd = 0;
-    for (i = 0; i < machines.length; i++) nd += (machines[i].docs || []).length;
-    var qs = tokens(qEl.value);
-    if (!qs.length && !activeCat){
-      renderCategoryCards();
-      listTitle.style.display = "none";
-      subEl.textContent = activeSection + " · " + machines.length + " machines · " + nd + " fichiers";
-      return;
-    }
-    if (!machines.length && !qs.length){
-      listEl.innerHTML = '<div class="empty">Bientôt — les fichiers de cette section arrivent.</div>';
-      listTitle.style.display = "none";
-      subEl.textContent = activeSection + " · Bientôt";
-      return;
-    }
-    renderMachines(qs);
-  }
-
-  function setHash(name){
-    try {
-      if (name) { if (location.hash !== "#" + encodeURIComponent(name)) location.hash = encodeURIComponent(name); }
-      else if (location.hash) { history.replaceState(null, "", location.pathname + location.search); }
-    } catch (e) {}
-  }
-
-  function showSections(){
-    activeSection = null;
-    activeCat = null;
-    setHash(null);
-    backEl.classList.remove("on");
-    searchWrap.style.display = "none";
-    secsEl.hidden = false;
-    secTitle.hidden = false;
-    catalogEl.hidden = true;
-    qEl.value = ""; clearEl.classList.remove("on");
-    renderSections();
-    window.scrollTo(0, 0);
-  }
-
-  function showSection(name){
-    activeSection = name;
-    activeCat = null;
-    setHash(name);
-    backEl.classList.add("on");
-    searchWrap.style.display = "";
-    secsEl.hidden = true;
-    secTitle.hidden = true;
-    catalogEl.hidden = false;
-    qEl.value = ""; clearEl.classList.remove("on");
-    renderSection();
-    window.scrollTo(0, 0);
-  }
+  function currentId(){ return stack.length ? stack[stack.length - 1].id : ""; }
 
   function render(){
-    if (!data) return;
-    if (activeSection) renderSection(); else renderSections();
+    var node = cache[currentId()];
+    if (!node) return;
+    var q = norm(qEl.value.trim());
+    var folders = node.folders || [], files = node.files || [], i;
+    if (q){
+      folders = folders.filter(function(f){ return norm(f.name).indexOf(q) !== -1; });
+      files = files.filter(function(f){ return norm(f.title).indexOf(q) !== -1; });
+    }
+
+    var fh = "";
+    for (i = 0; i < folders.length; i++){
+      var col = palette(folders[i].name);
+      fh += '<button class="cat fcard" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
+        + '<span class="fico" style="background:' + col + '22;color:' + col + '">'
+        + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+        + '</span><b>' + esc(folders[i].name) + '</b><span class="fchev">›</span></button>';
+    }
+    foldersEl.innerHTML = fh;
+    foldersEl.hidden = !folders.length;
+
+    var docHtml = "";
+    for (i = 0; i < files.length; i++){
+      var fc = typeColor(files[i].ext);
+      docHtml += '<a class="doc col" style="background:var(--card);border:1px solid var(--line);border-left:3px solid ' + fc + ';border-radius:12px;margin-bottom:8px" href="' + esc(files[i].url) + '" target="_blank" rel="noopener noreferrer">'
+        + '<span class="ext' + extClass(files[i].ext) + '" style="background:' + fc + '1f;color:' + fc + '">' + esc(extLabel(files[i].ext)) + '</span>'
+        + '<span class="dtitle">' + esc(files[i].title) + '</span><span class="go">↗</span></a>';
+    }
+    filesEl.innerHTML = docHtml;
+    filesTitle.hidden = !files.length;
+    if (!folders.length && !files.length){
+      filesEl.innerHTML = '<div class="empty">' + (q ? "Aucun résultat." : "Ce dossier est vide.") + '</div>';
+      filesTitle.hidden = true;
+    }
+
+    var node2 = stack.length ? stack[stack.length - 1] : null;
+    titleEl.textContent = node2 ? node2.name : "Sections";
+    titleEl.hidden = false;
+    crumbEl.textContent = stack.map(function(s){ return s.name; }).join("  ›  ");
+    crumbEl.hidden = !stack.length;
+    backEl.classList.toggle("on", stack.length > 0);
+    var nf = (node.folders || []).length, nd = (node.files || []).length;
+    subEl.textContent = nf + " dossier" + (nf > 1 ? "s" : "") + " · " + nd + " fichier" + (nd > 1 ? "s" : "");
+    if (q) subEl.textContent = folders.length + " dossier(s) · " + files.length + " fichier(s)";
   }
 
-  secsEl.addEventListener("click", function(ev){
-    var btn = ev.target.closest("[data-sec]");
-    if (!btn) return;
-    showSection(btn.dataset.sec);
-  });
+  function load(id, cb){
+    if (cache[id]){ render(); if (cb) cb(); return; }
+    foldersEl.innerHTML = "";
+    filesEl.innerHTML = '<div class="load">Chargement…</div>';
+    filesTitle.hidden = true;
+    fetch("/api/list?id=" + encodeURIComponent(id), {cache: "no-store"})
+      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(json){ cache[id] = json; render(); if (cb) cb(); })
+      .catch(function(){
+        filesEl.innerHTML = '<div class="empty">تعذر تحميل هذا المجلد. تحقق من الاتصال ثم أعد المحاولة. تحقق من الاتصال ثم أعد المحاولة.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">Réessayer</button></div>';
+        subEl.textContent = "Hors ligne";
+      });
+  }
 
-  listEl.addEventListener("click", function(ev){
-    var btn = ev.target.closest("[data-cat]");
+  foldersEl.addEventListener("click", function(ev){
+    var btn = ev.target.closest("[data-id]");
     if (!btn) return;
-    activeCat = btn.dataset.cat;
+    stack.push({id: btn.dataset.id, name: btn.dataset.name});
     qEl.value = ""; clearEl.classList.remove("on");
-    renderSection();
+    try { history.pushState({d: stack.length}, "", "#" + encodeURIComponent(btn.dataset.id)); } catch (e) {}
     window.scrollTo(0, 0);
+    load(currentId());
   });
 
   backEl.addEventListener("click", function(){
-    if (activeSection && activeCat){ activeCat = null; qEl.value = ""; clearEl.classList.remove("on"); renderSection(); window.scrollTo(0, 0); return; }
-    showSections();
+    if (!stack.length) return;
+    stack.pop();
+    qEl.value = ""; clearEl.classList.remove("on");
+    try { history.pushState({d: stack.length}, "", stack.length ? "#" + encodeURIComponent(currentId()) : location.pathname); } catch (e) {}
+    window.scrollTo(0, 0);
+    load(currentId());
   });
-
-  listEl.addEventListener("toggle", function(ev){
-    var d = ev.target;
-    if (d && d.classList && d.classList.contains("machine")) openIds[d.dataset.id] = d.open;
-  }, true);
 
   var t = null;
   qEl.addEventListener("input", function(){
     clearEl.classList.toggle("on", qEl.value.length > 0);
     if (t) clearTimeout(t);
-    t = setTimeout(function(){ if (activeSection) renderSection(); }, 110);
+    t = setTimeout(render, 120);
   });
   clearEl.addEventListener("click", function(){
-    qEl.value = ""; clearEl.classList.remove("on"); if (activeSection) renderSection(); qEl.focus();
+    qEl.value = ""; clearEl.classList.remove("on"); render(); qEl.focus();
   });
 
-  function load(){
-    fetch("/api/catalog", {cache: "no-store"})
-      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function(json){
-        data = json;
-        if (json.name) { document.title = json.name; }
-        if (!data.sections || !data.sections.length){
-          data.sections = [{name: "Préparation", machines: data.totalMachines, docs: data.totalDocs, ready: true}];
-        }
-        var want = "";
-        try { want = decodeURIComponent((location.hash || "").replace(/^#/, "")); } catch (e) { want = ""; }
-        var known = false, k;
-        for (k = 0; k < data.sections.length; k++){ if (data.sections[k].name === want){ known = true; break; } }
-        if (want && known) showSection(want); else showSections();
-      })
-      .catch(function(){
-        secsEl.innerHTML = '<div class="empty">تعذر تحميل الكتالوج. تحقق من الاتصال ثم أعد المحاولة.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">Réessayer</button></div>';
-        subEl.textContent = "Hors ligne";
-      });
-  }
-  load();
-
+  load("");
   if ("serviceWorker" in navigator){
     window.addEventListener("load", function(){
       navigator.serviceWorker.register("/sw.js").catch(function(){});
@@ -2119,6 +1983,101 @@ class CatalogHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+# ---------------------------------------------------------------------------
+# Google Drive مباشرة: نقرأ مجلد الكتالوج كما هو منظّم عند البائع.
+# المستوى الأول = الأقسام، ثم المجموعات، ثم الآلات، والملفات تظهر داخل مجلدها فقط.
+# بدون مفاتيح API: قراءة صفحة المجلد العمومي مع كاش قصير.
+# ---------------------------------------------------------------------------
+DRIVE_ROOT_ID = _env("DRIVE_ROOT_ID") or "1oTacvtQslsR7IP5-Ve4ATr0cC42SlZfx"
+DRIVE_FOLDER_MIME = "application/vnd.google-apps.folder"
+DRIVE_TTL = 300
+DRIVE_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
+)
+_DRIVE_CACHE: Dict[str, Dict[str, Any]] = {}
+_DRIVE_LOCK = threading.Lock()
+
+_GOOGLE_DOC_URLS = {
+    "application/vnd.google-apps.document": ("https://docs.google.com/document/d/%s/edit", "doc"),
+    "application/vnd.google-apps.spreadsheet": ("https://docs.google.com/spreadsheets/d/%s/edit", "xls"),
+    "application/vnd.google-apps.presentation": ("https://docs.google.com/presentation/d/%s/edit", "ppt"),
+}
+
+
+def _drive_list_raw(folder_id: str) -> List[Dict[str, str]]:
+    """أبناء مجلد واحد من صفحته العمومية (اسم + معرّف + نوع)."""
+    url = "https://drive.google.com/drive/folders/" + folder_id
+    resp = requests.get(
+        url,
+        headers={"User-Agent": DRIVE_UA, "Accept-Language": "fr,en;q=0.8"},
+        timeout=20,
+    )
+    resp.raise_for_status()
+    page = resp.text
+    key = "window['_DRIVE_ivd'] = '"
+    start = page.find(key)
+    if start < 0:
+        return []
+    start += len(key)
+    end = page.find("';", start)
+    if end < 0:
+        return []
+    raw = page[start:end].replace("\\/", "/")
+    text = bytes(raw, "utf-8").decode("unicode_escape").encode("latin1").decode("utf-8")
+    data = json.loads(text)
+    out: List[Dict[str, str]] = []
+    for item in data[0]:
+        try:
+            out.append({"id": str(item[0]), "name": str(item[2]), "mime": str(item[3])})
+        except (IndexError, TypeError):
+            continue
+    return out
+
+
+def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
+    mime = item.get("mime") or ""
+    fid = item.get("id") or ""
+    if mime in _GOOGLE_DOC_URLS:
+        tpl, ext = _GOOGLE_DOC_URLS[mime]
+        return tpl % fid, ext
+    name = item.get("name") or ""
+    ext = ""
+    if "." in name:
+        ext = name.rsplit(".", 1)[1].lower()[:5]
+    return "https://drive.google.com/file/d/%s/view" % fid, ext or "file"
+
+
+def drive_children(folder_id: str) -> Dict[str, Any]:
+    """محتوى مجلد: مجلدات فرعية + ملفات. كاش 5 دقائق، ويبقى آخر نسخة عند أي خطأ."""
+    folder_id = folder_id or DRIVE_ROOT_ID
+    now = time.time()
+    with _DRIVE_LOCK:
+        hit = _DRIVE_CACHE.get(folder_id)
+        if hit and now - float(hit.get("ts") or 0) < DRIVE_TTL:
+            return hit["data"]
+    try:
+        raw = _drive_list_raw(folder_id)
+    except Exception as exc:  # noqa: BLE001 - الشبكة لا تُسقط الكتالوج
+        log.warning("Drive: تعذر قراءة المجلد %s: %s", folder_id, exc)
+        if hit:
+            return hit["data"]
+        raise
+    folders: List[Dict[str, str]] = []
+    files: List[Dict[str, str]] = []
+    for item in raw:
+        name = " ".join(str(item.get("name") or "").split())
+        if item.get("mime") == DRIVE_FOLDER_MIME:
+            folders.append({"id": item["id"], "name": name[:80]})
+            continue
+        url, ext = _drive_file_ref(item)
+        files.append({"title": name[:120], "url": url, "ext": ext})
+    data = {"id": folder_id, "folders": folders, "files": files}
+    with _DRIVE_LOCK:
+        _DRIVE_CACHE[folder_id] = {"ts": now, "data": data}
+    return data
+
+
 class CatalogHandler(BaseHTTPRequestHandler):
     server_version = "CatalogBot"
     sys_version = ""
@@ -2151,6 +2110,11 @@ class CatalogHandler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path or "/"
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(), "text/html; charset=utf-8", send_body, cache="no-cache")
+            elif path == "/api/list":
+                query = parse_qs(urlsplit(self.path).query)
+                folder_id = (query.get("id") or [""])[0].strip() or DRIVE_ROOT_ID
+                body = json.dumps(drive_children(folder_id), ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/catalog":
                 body = json.dumps(catalog_payload(), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
