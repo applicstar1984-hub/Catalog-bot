@@ -9,6 +9,9 @@
 التشغيل:  python3 bot.py
 الإعدادات: متغيرات البيئة BOT_TOKEN و ADMIN_CHAT_ID (أو config.json)
 المنتجات: products.json
+
+كتالوج الويب: نفس الخدمة تفتح صفحة هاتف على $PORT (افتراضيا 8080) في خيط مستقل،
+بدون أي تأثير على البوت. إيقافها: WEB_CATALOG=0
 """
 
 import asyncio
@@ -21,11 +24,16 @@ import logging.handlers
 import os
 import re
 import shutil
+import struct
 import sys
+import threading
 import unicodedata
 import warnings
+import zlib
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlsplit
 
 import requests
 from telegram import (
@@ -1387,6 +1395,659 @@ def _seed_products_file() -> None:
         log.warning("تعذر نسخ المنتجات إلى %s: %s", PRODUCTS_PATH, exc)
 
 
+# ---------------------------------------------------------------------------
+# كتالوج الويب: خادم HTTP صغير في خيط مستقل داخل نفس العملية
+# يعرض صفحة واحدة للهاتف (بحث + أقسام + آلات + ملفات Drive).
+# لا يمس منطق تلغرام: أي خطأ هنا يُسجّل فقط والبوت يكمل عمله.
+# ---------------------------------------------------------------------------
+WEB_DEFAULT_PORT = 8080
+
+_WEB_META: Dict[str, Any] = {"name": "Catalogue", "server": None}
+_WEB_LOCK = threading.Lock()
+_WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
+_ICON_CACHE: Dict[int, bytes] = {}
+
+SERVICE_WORKER = """
+const CACHE = "catalog-v1";
+const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
+self.addEventListener("install", (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+});
+self.addEventListener("activate", (e) => {
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener("fetch", (e) => {
+  const req = e.request;
+  if (req.method !== "GET") return;
+  const url = new URL(req.url);
+  if (url.origin !== location.origin) return;
+  if (url.pathname === "/api/catalog") {
+    e.respondWith(fetch(req).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(req, cp)); return r; }).catch(() => caches.match(req)));
+    return;
+  }
+  if (req.mode === "navigate") {
+    e.respondWith(fetch(req).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put("/", cp)); return r; }).catch(() => caches.match("/")));
+    return;
+  }
+  e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
+});
+"""
+
+
+def web_port() -> int:
+    """منفذ الخادم: PORT من Railway، وإلا 8080."""
+    raw = _env("PORT")
+    if not raw:
+        return WEB_DEFAULT_PORT
+    try:
+        port = int(raw)
+    except ValueError:
+        log.warning("PORT غير رقمي (%s) - سأستعمل %s", raw, WEB_DEFAULT_PORT)
+        return WEB_DEFAULT_PORT
+    return port if 0 < port < 65536 else WEB_DEFAULT_PORT
+
+
+def _read_products_file() -> Tuple[List[Dict[str, Any]], Optional[float]]:
+    """يقرأ products.json من القرص في كل طلب (مع كاش حسب تاريخ التعديل)."""
+    try:
+        stat = PRODUCTS_PATH.stat()
+    except OSError:
+        return [], None
+    try:
+        with PRODUCTS_PATH.open(encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        log.warning("تعذر قراءة %s للكتالوج: %s", PRODUCTS_PATH, exc)
+        return [], None
+    if isinstance(data, dict):
+        data = data.get("products", [])
+    if not isinstance(data, list):
+        return [], None
+    items = [p for p in data if isinstance(p, dict) and p.get("name")]
+    return items, stat.st_mtime
+
+
+def catalog_payload() -> Dict[str, Any]:
+    """بيانات الكتالوج للواجهة: أقسام مرتّبة + آلات + ملفات. يتجدد تلقائيا عند تعديل products.json."""
+    key: Any = None
+    try:
+        stat = PRODUCTS_PATH.stat()
+        key = (str(PRODUCTS_PATH), stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        key = None
+    with _WEB_LOCK:
+        if key is not None and _WEB_CACHE["key"] == key and _WEB_CACHE["payload"] is not None:
+            return _WEB_CACHE["payload"]
+
+    items, mtime = _read_products_file()
+    machines: List[Dict[str, Any]] = []
+    for p in items:
+        docs = clean_docs(p.get("docs"))
+        machines.append(
+            {
+                "id": str(p.get("id") or p.get("name")),
+                "name": " ".join(str(p.get("name", "")).split())[:80],
+                "category": str(p.get("category") or "غير مصنف"),
+                "folder": clean_folder(p.get("folder")),
+                "docs": docs,
+            }
+        )
+
+    present: List[str] = []
+    for m in machines:
+        if m["category"] not in present:
+            present.append(m["category"])
+    ordered = [c for c in CATEGORY_ORDER if c in present]
+    ordered += [c for c in present if c not in ordered]
+
+    categories = []
+    for cat in ordered:
+        in_cat = [m for m in machines if m["category"] == cat]
+        categories.append(
+            {"name": cat, "machines": len(in_cat), "docs": sum(len(m["docs"]) for m in in_cat)}
+        )
+
+    payload = {
+        "name": _WEB_META.get("name") or "Catalogue",
+        "updated": int(mtime or 0),
+        "totalMachines": len(machines),
+        "totalDocs": sum(len(m["docs"]) for m in machines),
+        "categories": categories,
+        "machines": machines,
+    }
+    with _WEB_LOCK:
+        _WEB_CACHE["key"] = key
+        _WEB_CACHE["payload"] = payload
+    return payload
+
+
+def _rrect(px: bytearray, size: int, x0: int, y0: int, x1: int, y1: int, rad: int, color: Tuple[int, int, int, int]) -> None:
+    x0, y0 = max(0, x0), max(0, y0)
+    x1, y1 = min(size, x1), min(size, y1)
+    rad = max(0, min(rad, (x1 - x0) // 2, (y1 - y0) // 2))
+    color_bytes = bytes(color)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            if rad:
+                cx = min(max(x, x0 + rad), x1 - 1 - rad)
+                cy = min(max(y, y0 + rad), y1 - 1 - rad)
+                if (x - cx) ** 2 + (y - cy) ** 2 > rad * rad:
+                    continue
+            i = (y * size + x) * 4
+            px[i:i + 4] = color_bytes
+
+
+def _png_bytes(px: bytearray, size: int) -> bytes:
+    stride = size * 4
+    raw = bytearray()
+    for y in range(size):
+        raw.append(0)
+        raw += px[y * stride:(y + 1) * stride]
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+def icon_png(size: int = 192) -> bytes:
+    """أيقونة PNG بسيطة (قائمة/كتالوج) تُولّد داخليا بدون أي مكتبة خارجية."""
+    size = int(size)
+    if size in _ICON_CACHE:
+        return _ICON_CACHE[size]
+    bg = (11, 18, 32, 255)
+    accent = (56, 189, 248, 255)
+    white = (232, 240, 250, 255)
+    px = bytearray(bytes(bg) * (size * size))
+    pad = int(round(size * 0.24))
+    inner = size - 2 * pad
+    th = max(4, int(round(size * 0.10)))
+    gap = max(2, int(round(size * 0.085)))
+    top = int(round((size - (3 * th + 2 * gap)) / 2.0))
+    for idx, (wf, color) in enumerate(((1.0, accent), (0.70, white), (0.46, white))):
+        y0 = top + idx * (th + gap)
+        _rrect(px, size, pad, y0, pad + max(int(inner * wf), th), y0 + th, th // 2, color)
+    data = _png_bytes(px, size)
+    _ICON_CACHE[size] = data
+    return data
+
+
+ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">'
+    '<rect width="64" height="64" rx="14" fill="#0b1220"/>'
+    '<rect x="15" y="18" width="34" height="7" rx="3.5" fill="#38bdf8"/>'
+    '<rect x="15" y="29" width="24" height="7" rx="3.5" fill="#e8f0fa"/>'
+    '<rect x="15" y="40" width="16" height="7" rx="3.5" fill="#e8f0fa"/>'
+    "</svg>"
+)
+
+CATALOG_HTML = r"""<!DOCTYPE html>
+<html lang="fr" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>__NAME__</title>
+<meta name="description" content="__NAME__ — catalogue des machines et des documents">
+<meta name="theme-color" content="#0b1220">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="__NAME__">
+<style>
+:root{
+  --bg:#f4f6f8; --card:#ffffff; --ink:#0f172a; --muted:#5b6b7c; --line:#e2e8ee;
+  --brand:#0b1220; --accent:#0e7490; --accent-soft:#e0f2fe; --tap:46px;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--ink); min-height:100vh;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Noto Sans Arabic",sans-serif;
+  font-size:16px; line-height:1.45; -webkit-text-size-adjust:100%;
+  padding-bottom:env(safe-area-inset-bottom);
+}
+header{
+  position:sticky; top:0; z-index:20; background:var(--brand); color:#fff;
+  padding:calc(12px + env(safe-area-inset-top)) 16px 12px;
+  box-shadow:0 2px 12px rgba(2,8,20,.22);
+}
+.brand{display:flex; align-items:center; gap:10px}
+.brand h1{font-size:19px; margin:0; font-weight:700; letter-spacing:.2px}
+.brand p{margin:2px 0 0; font-size:12.5px; color:#9fb3c8}
+.logo{width:34px;height:34px;flex:0 0 34px;border-radius:9px;background:#132133;display:grid;place-items:center}
+.logo svg{width:20px;height:20px;display:block}
+.search{position:relative; margin-top:11px}
+.search svg{position:absolute; left:13px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:#7d90a4; pointer-events:none}
+#q{
+  width:100%; height:var(--tap); border-radius:12px; border:1px solid #1e2d42; outline:none;
+  background:#132133; color:#fff; padding:0 40px 0 40px; font-size:16px; font-family:inherit;
+}
+#q::placeholder{color:#8296aa}
+#q:focus{border-color:#2a86a8; background:#16273b}
+#clear{
+  position:absolute; right:6px; top:6px; width:34px; height:34px; border:0; border-radius:9px;
+  background:transparent; color:#9fb3c8; font-size:20px; line-height:1; display:none; cursor:pointer;
+}
+#clear.on{display:block}
+main{padding:14px 14px 40px; max-width:820px; margin:0 auto}
+h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); margin:6px 2px 10px; font-weight:700}
+.grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:22px}
+.cat{
+  display:block; text-align:left; width:100%; border:1px solid var(--line); background:var(--card);
+  border-radius:14px; padding:12px 12px 11px; color:var(--ink); font-family:inherit; cursor:pointer;
+  min-height:74px; box-shadow:0 1px 2px rgba(15,23,42,.05); transition:border-color .15s, transform .06s;
+}
+.cat:active{transform:scale(.985)}
+.cat b{display:block; font-size:14px; font-weight:700; line-height:1.3; word-break:break-word}
+.cat small{display:block; margin-top:6px; font-size:11.5px; color:var(--muted)}
+.cat.on{border-color:var(--accent); background:var(--accent-soft)}
+.cat.hide{display:none}
+.machine{
+  background:var(--card); border:1px solid var(--line); border-radius:14px; margin-bottom:9px;
+  overflow:hidden; box-shadow:0 1px 2px rgba(15,23,42,.05);
+}
+.machine>summary{
+  list-style:none; cursor:pointer; display:flex; align-items:center; gap:10px;
+  padding:13px 14px; min-height:var(--tap);
+}
+.machine>summary::-webkit-details-marker{display:none}
+.machine>summary::after{
+  content:""; width:8px; height:8px; flex:0 0 8px; margin-left:2px;
+  border-right:2px solid #94a3b8; border-bottom:2px solid #94a3b8;
+  transform:rotate(45deg); transition:transform .18s; margin-top:-4px;
+}
+.machine[open]>summary::after{transform:rotate(-135deg); margin-top:2px}
+.mname{flex:1 1 auto; font-weight:650; font-size:15px; word-break:break-word}
+.count{
+  flex:0 0 auto; font-size:11.5px; font-weight:700; color:#0e7490; background:var(--accent-soft);
+  border-radius:999px; padding:3px 9px; white-space:nowrap;
+}
+.docs{border-top:1px solid var(--line); padding:6px 6px 8px}
+.doc{
+  display:flex; align-items:center; gap:10px; text-decoration:none; color:var(--ink);
+  padding:11px 9px; min-height:var(--tap); border-radius:10px;
+}
+.doc:active{background:#eef4f8}
+.ext{
+  flex:0 0 auto; font-size:9.5px; font-weight:800; letter-spacing:.04em; text-align:center;
+  width:38px; padding:4px 0; border-radius:6px; background:#eef2f6; color:#475569;
+}
+.ext.pdf{background:#fee2e2; color:#b91c1c}
+.ext.xls,.ext.xlsx,.ext.csv{background:#dcfce7; color:#15803d}
+.ext.doc,.ext.docx{background:#dbeafe; color:#1d4ed8}
+.ext.ppt,.ext.pptx,.ext.pps{background:#ffedd5; color:#c2410c}
+.ext.zip{background:#ede9fe; color:#6d28d9}
+.dtitle{flex:1 1 auto; font-size:14px; line-height:1.35; word-break:break-word}
+.go{flex:0 0 auto; color:#94a3b8; font-size:15px}
+.ficon{width:16px;height:16px;flex:0 0 16px}
+.folder{
+  display:flex; align-items:center; gap:8px; margin:2px 8px 8px; padding:10px;
+  font-size:13px; color:#0e7490; text-decoration:none; border-radius:10px; background:#f1f7fa;
+}
+.empty{text-align:center; color:var(--muted); font-size:14px; padding:26px 10px}
+.foot{text-align:center; color:#8a99a8; font-size:11.5px; padding:10px 16px 26px}
+.load{text-align:center; color:var(--muted); padding:40px 10px; font-size:14px}
+@media (min-width:620px){ .grid{grid-template-columns:repeat(3,1fr)} }
+@media (prefers-color-scheme:dark){
+  :root{--bg:#0d1420; --card:#141d2b; --ink:#e8eef6; --muted:#93a4b7; --line:#243246; --accent-soft:#0f2b38}
+  .doc:active{background:#1b2637}
+  .ext{background:#1e2a3b; color:#c2ceda}
+  .folder{background:#132230}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h11M4 18h7"/></svg>
+    </span>
+    <div>
+      <h1>__NAME__</h1>
+      <p id="sub">Chargement…</p>
+    </div>
+  </div>
+  <div class="search">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Machine ou fichier…" aria-label="Rechercher">
+    <button id="clear" type="button" aria-label="Effacer">×</button>
+  </div>
+</header>
+<main>
+  <h2 class="sec" id="catTitle">Catégories</h2>
+  <section class="grid" id="cats" aria-label="Catégories"></section>
+  <h2 class="sec" id="listTitle">Machines</h2>
+  <section id="list" aria-live="polite"><div class="load">Chargement du catalogue…</div></section>
+</main>
+<div class="foot">__FOOT__</div>
+<noscript><div class="empty">Activez JavaScript pour voir le catalogue.</div></noscript>
+<script>
+(function(){
+  "use strict";
+  var data = null, activeCat = null, openIds = Object.create(null);
+  var qEl = document.getElementById("q"),
+      clearEl = document.getElementById("clear"),
+      catsEl = document.getElementById("cats"),
+      listEl = document.getElementById("list"),
+      subEl = document.getElementById("sub"),
+      catTitle = document.getElementById("catTitle"),
+      listTitle = document.getElementById("listTitle");
+
+  function norm(s){
+    return String(s == null ? "" : s).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[\u0640]/g, "")
+      .replace(/[أإآٱ]/g, "ا").replace(/[ىی]/g, "ي")
+      .replace(/ة/g, "ه").replace(/ؤ/g, "و").replace(/ئ/g, "ي")
+      .replace(/[’'`´]/g, " ");
+  }
+  function tokens(s){
+    var parts = norm(s).split(/[^0-9a-z\u0600-\u06ff]+/), out = [], i, w;
+    for (i = 0; i < parts.length; i++){
+      w = parts[i];
+      if (!w) continue;
+      if (w.length > 3 && w.slice(0, 2) === "ال") w = w.slice(2);
+      out.push(w);
+    }
+    return out;
+  }
+  function hay(t){ return tokens(t); }
+  function matches(haystack, qs){
+    for (var i = 0; i < qs.length; i++){
+      var hit = false;
+      for (var j = 0; j < haystack.length; j++){
+        if (haystack[j].indexOf(qs[i]) !== -1){ hit = true; break; }
+      }
+      if (!hit) return false;
+    }
+    return true;
+  }
+  function esc(s){
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+      return ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"})[c];
+    });
+  }
+  function extClass(e){
+    e = String(e || "").toLowerCase();
+    return /^[a-z0-9]{1,5}$/.test(e) ? " " + e : "";
+  }
+  function extLabel(e){
+    e = String(e || "").toUpperCase().slice(0, 4);
+    return e || "FILE";
+  }
+
+  function render(){
+    if (!data) return;
+    var qs = tokens(qEl.value);
+    var byCat = Object.create(null), order = [], i, m;
+    for (i = 0; i < data.categories.length; i++){ byCat[data.categories[i].name] = []; order.push(data.categories[i].name); }
+    for (i = 0; i < data.machines.length; i++){
+      m = data.machines[i];
+      if (!byCat[m.category]){ byCat[m.category] = []; order.push(m.category); }
+      byCat[m.category].push(m);
+    }
+
+    var catHtml = "", listHtml = "", shownCats = 0, shownMachines = 0, shownDocs = 0;
+    for (var c = 0; c < order.length; c++){
+      var cat = order[c], list = byCat[cat] || [], cm = [], cd = 0, cmDocs = 0;
+      for (i = 0; i < list.length; i++){
+        m = list[i];
+        var nameHit = matches(hay(m.name + " " + m.category), qs);
+        var docs = m.docs || [], keep = [], d;
+        for (d = 0; d < docs.length; d++){
+          if (!qs.length || nameHit || matches(hay(docs[d].title), qs)) keep.push(docs[d]);
+        }
+        if (!qs.length || keep.length || nameHit){
+          cm.push({m: m, docs: keep});
+          cd += keep.length;
+        }
+      }
+      if (!cm.length){ continue; }
+      shownCats++;
+      catHtml += '<button class="cat' + (activeCat === cat ? ' on' : '') + '" type="button" data-cat="' + esc(cat) + '">'
+        + '<b>' + esc(cat) + '</b><small>' + cm.length + ' machine' + (cm.length > 1 ? 's' : '')
+        + ' · ' + cd + ' fichier' + (cd > 1 ? 's' : '') + '</small></button>';
+
+      if (activeCat && cat !== activeCat) continue;
+      listHtml += '<h2 class="sec" style="margin-top:16px">' + esc(cat) + '</h2>';
+      for (i = 0; i < cm.length; i++){
+        var item = cm[i], mm = item.m, docs2 = item.docs;
+        var open = (qs.length && docs2.length) || openIds[mm.id];
+        var rows = "";
+        for (d = 0; d < docs2.length; d++){
+          var doc = docs2[d];
+          rows += '<a class="doc" href="' + esc(doc.url) + '" target="_blank" rel="noopener noreferrer">'
+            + '<span class="ext' + extClass(doc.ext) + '">' + esc(extLabel(doc.ext)) + '</span>'
+            + '<span class="dtitle">' + esc(doc.title) + '</span><span class="go">↗</span></a>';
+        }
+        var folder = mm.folder ? '<a class="folder" href="' + esc(mm.folder) + '" target="_blank" rel="noopener noreferrer">'
+          + '<svg class="ficon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
+          + 'Ouvrir le dossier Drive</a>' : '';
+        var nd = (mm.docs || []).length;
+        listHtml += '<details class="machine" data-id="' + esc(mm.id) + '"' + (open ? ' open' : '') + '>'
+          + '<summary><span class="mname">' + esc(mm.name) + '</span>'
+          + '<span class="count">' + nd + ' fichier' + (nd > 1 ? 's' : '') + '</span></summary>'
+          + '<div class="docs">' + (rows || '<div class="empty">Aucun fichier</div>') + folder + '</div></details>';
+        shownMachines++; shownDocs += docs2.length;
+      }
+    }
+
+    if (!shownCats){
+      catsEl.innerHTML = qs.length ? '' : '<div class="empty">Aucune catégorie</div>';
+      catsEl.style.display = qs.length ? 'none' : '';
+      catTitle.style.display = qs.length ? 'none' : '';
+    } else {
+      catsEl.innerHTML = catHtml;
+      catsEl.style.display = '';
+      catTitle.style.display = '';
+    }
+    listEl.innerHTML = listHtml || '<div class="empty">Aucun résultat pour « ' + esc(qEl.value.trim()) + ' »</div>';
+    listTitle.textContent = activeCat ? activeCat : (qs.length ? 'Résultats' : 'Machines');
+    if (qs.length || activeCat){
+      subEl.textContent = shownMachines + ' machine' + (shownMachines > 1 ? 's' : '') + ' · ' + shownDocs + ' fichier' + (shownDocs > 1 ? 's' : '');
+    } else {
+      subEl.textContent = data.totalMachines + ' machines · ' + data.totalDocs + ' fichiers';
+    }
+  }
+
+  catsEl.addEventListener("click", function(ev){
+    var btn = ev.target.closest(".cat");
+    if (!btn || !btn.dataset.cat) return;
+    activeCat = (activeCat === btn.dataset.cat) ? null : btn.dataset.cat;
+    render();
+    if (activeCat) listTitle.scrollIntoView({behavior: "smooth", block: "start"});
+  });
+
+  listEl.addEventListener("toggle", function(ev){
+    var d = ev.target;
+    if (d && d.classList && d.classList.contains("machine")) openIds[d.dataset.id] = d.open;
+  }, true);
+
+  var t = null;
+  qEl.addEventListener("input", function(){
+    clearEl.classList.toggle("on", qEl.value.length > 0);
+    if (t) clearTimeout(t);
+    t = setTimeout(render, 110);
+  });
+  clearEl.addEventListener("click", function(){
+    qEl.value = ""; clearEl.classList.remove("on"); activeCat = null; render(); qEl.focus();
+  });
+
+  function load(){
+    fetch("/api/catalog", {cache: "no-store"})
+      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(json){
+        data = json;
+        if (json.name) { document.title = json.name; }
+        render();
+      })
+      .catch(function(){
+        listEl.innerHTML = '<div class="empty">تعذر تحميل الكتالوج. تحقق من الاتصال ثم أعد المحاولة.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">Réessayer</button></div>';
+        subEl.textContent = "Hors ligne";
+      });
+  }
+  load();
+
+  if ("serviceWorker" in navigator){
+    window.addEventListener("load", function(){
+      navigator.serviceWorker.register("/sw.js").catch(function(){});
+    });
+  }
+})();
+</script>
+</body>
+</html>
+"""
+
+
+def page_html() -> bytes:
+    """الصفحة الواحدة (CSS و JS داخليان، بدون أي CDN أو خط خارجي)."""
+    name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
+    foot = (
+        "Catalogue interne · mis à jour automatiquement. "
+        "Pour l'installer : Chrome ⋮ → « Ajouter à l'écran d'accueil »."
+    )
+    return CATALOG_HTML.replace("__NAME__", name).replace("__FOOT__", foot).encode("utf-8")
+
+
+def manifest_json() -> str:
+    name = str(_WEB_META.get("name") or "Catalogue")
+    short = name if len(name) <= 12 else name[:12]
+    manifest = {
+        "id": "/",
+        "name": name,
+        "short_name": short,
+        "description": name + " — catalogue des machines et documents",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "display_override": ["standalone", "minimal-ui"],
+        "orientation": "portrait-primary",
+        "background_color": "#0b1220",
+        "theme_color": "#0b1220",
+        "lang": "fr",
+        "dir": "ltr",
+        "categories": ["business", "productivity", "utilities"],
+        "icons": [
+            {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
+            {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
+        ],
+    }
+    return json.dumps(manifest, ensure_ascii=False)
+
+
+class CatalogHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class CatalogHandler(BaseHTTPRequestHandler):
+    server_version = "CatalogBot"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt: str, *args: Any) -> None:
+        log.debug("web %s %s", self.address_string(), fmt % args)
+
+    def do_GET(self) -> None:  # noqa: N802
+        self._respond(True)
+
+    def do_HEAD(self) -> None:  # noqa: N802
+        self._respond(False)
+
+    def _send(self, body: bytes, ctype: str, send_body: bool, cache: str = "no-cache", status: int = 200) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if ctype.startswith("text/javascript"):
+            self.send_header("Service-Worker-Allowed", "/")
+        self.end_headers()
+        if send_body and body:
+            self.wfile.write(body)
+
+    def _respond(self, send_body: bool) -> None:
+        try:
+            path = urlsplit(self.path).path or "/"
+            if path in ("/", "/index.html", "/catalog", "/catalog/"):
+                self._send(page_html(), "text/html; charset=utf-8", send_body, cache="no-cache")
+            elif path == "/api/catalog":
+                body = json.dumps(catalog_payload(), ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
+            elif path == "/manifest.webmanifest":
+                self._send(manifest_json().encode("utf-8"), "application/manifest+json; charset=utf-8", send_body, cache="public, max-age=600")
+            elif path == "/sw.js":
+                self._send(SERVICE_WORKER.encode("utf-8"), "text/javascript; charset=utf-8", send_body, cache="no-cache")
+            elif path == "/icon.svg":
+                self._send(ICON_SVG.encode("utf-8"), "image/svg+xml", send_body, cache="public, max-age=86400")
+            elif path in ("/icon-192.png", "/icon.png"):
+                self._send(icon_png(192), "image/png", send_body, cache="public, max-age=86400")
+            elif path == "/icon-512.png":
+                self._send(icon_png(512), "image/png", send_body, cache="public, max-age=86400")
+            elif path == "/favicon.ico":
+                self._send(icon_png(64), "image/png", send_body, cache="public, max-age=86400")
+            elif path in ("/healthz", "/health"):
+                self._send(b"ok", "text/plain; charset=utf-8", send_body, cache="no-store")
+            else:
+                self._send(
+                    b"<!DOCTYPE html><meta charset=utf-8><title>404</title><p>Page introuvable.</p>",
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                    status=404,
+                )
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as exc:  # noqa: BLE001 - الخادم لا يسقط أبدا
+            log.warning("خطأ في كتالوج الويب (%s): %s", self.path, exc)
+            try:
+                self._send(b"Internal error", "text/plain; charset=utf-8", send_body, cache="no-store", status=500)
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def web_enabled() -> bool:
+    """يمكن إيقاف الكتالوج بمتغير WEB_CATALOG=0 إن أراد البائع."""
+    return _env("WEB_CATALOG").lower() not in ("0", "off", "false", "no")
+
+
+def start_web_server(port: Optional[int] = None, name: str = "") -> Optional[CatalogHTTPServer]:
+    """يشغّل الكتالوج في خيط خفي. إذا كان المنفذ مشغولا: تحذير فقط، والبوت يكمل."""
+    existing = _WEB_META.get("server")
+    if isinstance(existing, CatalogHTTPServer):
+        return existing
+    if name:
+        _WEB_META["name"] = name
+    port = web_port() if port is None else int(port)
+    try:
+        server = CatalogHTTPServer(("0.0.0.0", port), CatalogHandler)
+    except OSError as exc:
+        log.warning(
+            "تعذر تشغيل كتالوج الويب على المنفذ %s (%s). البوت سيكمل عمله بدون الكتالوج.",
+            port,
+            exc,
+        )
+        return None
+    thread = threading.Thread(target=server.serve_forever, name="catalog-web", daemon=True)
+    thread.start()
+    _WEB_META["server"] = server
+    log.info("كتالوج الويب يعمل على 0.0.0.0:%s (خيط مستقل - البوت غير متأثر).", port)
+    return server
+
+
 def main() -> None:
     config = load_config()
     _seed_products_file()
@@ -1398,6 +2059,13 @@ def main() -> None:
         len(store.ordered_categories()),
         config.get("admin_chat_id"),
     )
+    if web_enabled():
+        try:
+            start_web_server(name=str(config.get("shop_name") or "Catalogue"))
+        except Exception as exc:  # noqa: BLE001 - كتالوج الويب لا يعطّل البوت أبدا
+            log.warning("كتالوج الويب لم يبدأ (%s) - البوت يكمل عمله.", exc)
+    else:
+        log.info("كتالوج الويب متوقف (WEB_CATALOG=0).")
     application = build_application(config, store)
     log.info("البوت يعمل الآن. (للإيقاف: Ctrl+C، أو أوقف الخدمة من لوحة الاستضافة)")
     try:
