@@ -1414,7 +1414,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v4";
+const CACHE = "catalog-v5";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -1608,6 +1608,13 @@ def icon_png(size: int = 192) -> bytes:
     return data
 
 
+ASSETLINKS_JSON = (
+    '[{"relation":["delegate_permission/common.handle_all_urls"],'
+    '"target":{"namespace":"android_app","package_name":"com.aouni.aounik2",'
+    '"sha256_cert_fingerprints":["41CBD0243920E1ECFB4D5A072B302B524BE314060477FB5296F199DAEFAE3BAA"]}}]'
+)
+
+
 ICON_SVG = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">'
     '<rect width="64" height="64" rx="14" fill="#0b1220"/>'
@@ -1740,6 +1747,11 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   margin:18px 2px 10px; padding-top:8px; border-top:1px solid var(--line)}
 .cathead:first-child{border-top:0; margin-top:2px; padding-top:0}
 .cathead span{font-size:11.5px; font-weight:600; letter-spacing:0; text-transform:none; color:var(--muted); white-space:nowrap}
+.grid.one{grid-template-columns:1fr}
+.fcard.big{padding:20px 18px;min-height:86px}
+.fcard.big b{font-size:20px}
+.fico.big{width:46px;height:46px;flex:0 0 46px;border-radius:14px}
+.fico.big svg{width:24px;height:24px}
 .fcard{display:flex;align-items:center;gap:11px;text-align:left}
 .fcard b{font-size:15px;flex:1 1 auto}
 .fico{width:36px;height:36px;flex:0 0 36px;border-radius:11px;display:grid;place-items:center}
@@ -1848,11 +1860,13 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
       files = files.filter(function(f){ return norm(f.title).indexOf(q) !== -1; });
     }
 
+    var big = stack.length === 0;
+    foldersEl.className = big ? "grid one" : "grid";
     var fh = "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
-      fh += '<button class="cat fcard" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
-        + '<span class="fico" style="background:' + col + '22;color:' + col + '">'
+      fh += '<button class="cat fcard' + (big ? " big" : "") + '" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
+        + '<span class="fico' + (big ? " big" : "") + '" style="background:' + col + '22;color:' + col + '">'
         + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
         + '</span><b>' + esc(folders[i].name) + '</b><span class="fchev">›</span></button>';
     }
@@ -1904,6 +1918,14 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     stack.push({id: btn.dataset.id, name: btn.dataset.name});
     qEl.value = ""; clearEl.classList.remove("on");
     try { history.pushState({d: stack.length}, "", "#" + encodeURIComponent(btn.dataset.id)); } catch (e) {}
+    window.scrollTo(0, 0);
+    load(currentId());
+  });
+
+  window.addEventListener("popstate", function(){
+    if (!stack.length) return;
+    stack.pop();
+    qEl.value = ""; clearEl.classList.remove("on");
     window.scrollTo(0, 0);
     load(currentId());
   });
@@ -1996,6 +2018,7 @@ DRIVE_UA = (
     "(KHTML, like Gecko) Chrome/122.0 Safari/537.36"
 )
 _DRIVE_CACHE: Dict[str, Dict[str, Any]] = {}
+_DRIVE_KNOWN = {DRIVE_ROOT_ID}
 _DRIVE_LOCK = threading.Lock()
 
 _GOOGLE_DOC_URLS = {
@@ -2018,11 +2041,11 @@ def _drive_list_raw(folder_id: str) -> List[Dict[str, str]]:
     key = "window['_DRIVE_ivd'] = '"
     start = page.find(key)
     if start < 0:
-        return []
+        raise ValueError("Drive: صفحة غير متوقعة (لا توجد بيانات)")
     start += len(key)
     end = page.find("';", start)
     if end < 0:
-        return []
+        raise ValueError("Drive: بيانات ناقصة في الصفحة")
     raw = page[start:end].replace("\\/", "/")
     text = bytes(raw, "utf-8").decode("unicode_escape").encode("latin1").decode("utf-8")
     data = json.loads(text)
@@ -2051,6 +2074,10 @@ def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
 def drive_children(folder_id: str) -> Dict[str, Any]:
     """محتوى مجلد: مجلدات فرعية + ملفات. كاش 5 دقائق، ويبقى آخر نسخة عند أي خطأ."""
     folder_id = folder_id or DRIVE_ROOT_ID
+    with _DRIVE_LOCK:
+        allowed = folder_id == DRIVE_ROOT_ID or folder_id in _DRIVE_KNOWN
+    if not allowed:
+        raise PermissionError("مجلد خارج الكتالوج")
     now = time.time()
     with _DRIVE_LOCK:
         hit = _DRIVE_CACHE.get(folder_id)
@@ -2075,6 +2102,9 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
     data = {"id": folder_id, "folders": folders, "files": files}
     with _DRIVE_LOCK:
         _DRIVE_CACHE[folder_id] = {"ts": now, "data": data}
+        _DRIVE_KNOWN.add(folder_id)
+        for sub in folders:
+            _DRIVE_KNOWN.add(sub["id"])
     return data
 
 
@@ -2110,10 +2140,21 @@ class CatalogHandler(BaseHTTPRequestHandler):
             path = urlsplit(self.path).path or "/"
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(), "text/html; charset=utf-8", send_body, cache="no-cache")
+            elif path == "/.well-known/assetlinks.json":
+                self._send(ASSETLINKS_JSON.encode("utf-8"), "application/json", send_body, cache="public, max-age=3600")
             elif path == "/api/list":
                 query = parse_qs(urlsplit(self.path).query)
                 folder_id = (query.get("id") or [""])[0].strip() or DRIVE_ROOT_ID
-                body = json.dumps(drive_children(folder_id), ensure_ascii=False).encode("utf-8")
+                try:
+                    payload = drive_children(folder_id)
+                except PermissionError:
+                    self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Drive: تعذر تحضير المجلد %s: %s", folder_id, exc)
+                    self._send(b'{"error":"unavailable"}', "application/json; charset=utf-8", send_body, cache="no-store", status=502)
+                    return
+                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/catalog":
                 body = json.dumps(catalog_payload(), ensure_ascii=False).encode("utf-8")
