@@ -34,7 +34,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import requests
 from telegram import (
@@ -1414,7 +1414,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v5";
+const CACHE = "catalog-v6";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -2068,7 +2068,7 @@ def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
     ext = ""
     if "." in name:
         ext = name.rsplit(".", 1)[1].lower()[:5]
-    return "https://drive.google.com/file/d/%s/view" % fid, ext or "file"
+    return "/f/%s/%s" % (fid, quote(name or "document", safe="")), ext or "file"
 
 
 def drive_children(folder_id: str) -> Dict[str, Any]:
@@ -2135,11 +2135,58 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if send_body and body:
             self.wfile.write(body)
 
+    def _send_drive_file(self, path: str, send_body: bool) -> None:
+        """يمرّر الملف من Drive عبر نطاقنا: بلا شاشة اختيار حساب Google."""
+        rest = path[len("/f/"):]
+        parts = rest.split("/", 1)
+        fid = parts[0].strip()
+        fname = unquote(parts[1]) if len(parts) > 1 else "document"
+        fname = " ".join(fname.split())[:120] or "document"
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
+            self._send(b"bad id", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
+            return
+        try:
+            upstream = requests.get(
+                "https://drive.usercontent.google.com/download",
+                params={"id": fid, "export": "download"},
+                headers={"User-Agent": DRIVE_UA},
+                timeout=60,
+            )
+            upstream.raise_for_status()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Drive: تعذر تمرير الملف %s: %s", fid, exc)
+            self._send(b"unavailable", "text/plain; charset=utf-8", send_body, cache="no-store", status=502)
+            return
+        data = upstream.content
+        ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+        ctype = {
+            "pdf": "application/pdf",
+            "doc": "application/msword",
+            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "xls": "application/vnd.ms-excel",
+            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "ppt": "application/vnd.ms-powerpoint",
+            "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "zip": "application/zip",
+        }.get(ext) or upstream.headers.get("Content-Type") or "application/octet-stream"
+        safe_name = fname.replace('"', "").replace("\r", "").replace("\n", "")
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Content-Disposition", 'inline; filename="%s"' % safe_name)
+        self.send_header("Cache-Control", "public, max-age=300")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if send_body and data:
+            self.wfile.write(data)
+
     def _respond(self, send_body: bool) -> None:
         try:
             path = urlsplit(self.path).path or "/"
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(), "text/html; charset=utf-8", send_body, cache="no-cache")
+            elif path.startswith("/f/"):
+                self._send_drive_file(path, send_body)
             elif path == "/.well-known/assetlinks.json":
                 self._send(ASSETLINKS_JSON.encode("utf-8"), "application/json", send_body, cache="public, max-age=3600")
             elif path == "/api/list":
