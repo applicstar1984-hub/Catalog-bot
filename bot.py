@@ -362,6 +362,7 @@ def short_name(product: Dict[str, Any], limit: int = 40) -> str:
 # أزرار الواجهة
 # ---------------------------------------------------------------------------
 BTN_PREP = "Préparation"
+BTN_CATALOG = "📂 الكتالوج"
 BTN_CONTACT = "تواصل معنا"
 BTN_HELP = "ℹ️ مساعدة"
 BTN_MENU = "Menu Principal"
@@ -414,7 +415,7 @@ HEADERS = {
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     """القائمة الرئيسية: Préparation ثم تواصل معنا (تبقى ظاهرة دائما)."""
     return ReplyKeyboardMarkup(
-        [[KeyboardButton(BTN_PREP)], [KeyboardButton(BTN_CONTACT)]],
+        [[KeyboardButton(BTN_CATALOG)], [KeyboardButton(BTN_CONTACT)]],
         resize_keyboard=True,
         is_persistent=True,
     )
@@ -708,7 +709,7 @@ def welcome_text(config: Dict[str, Any], store: Store) -> str:
     return (
         f"أهلا بك في <b>{esc(config.get('shop_name'))}</b> 👋\n\n"
         f"عندنا {len(store.all())} آلة في {len(store.ordered_categories())} قسم.\n"
-        f"اضغط <b>{BTN_PREP}</b> لتصفح الأقسام، أو <b>{BTN_CONTACT}</b> للتواصل معنا."
+        f"اضغط <b>{BTN_CATALOG}</b> لتصفح المجلدات، أو <b>{BTN_CONTACT}</b> للتواصل معنا."
     )
 
 
@@ -816,6 +817,40 @@ async def send_machine_docs(update: Update, context: ContextTypes.DEFAULT_TYPE, 
 # ---------------------------------------------------------------------------
 # توجيه أزرار الواجهة (inline)
 # ---------------------------------------------------------------------------
+async def show_drive(update: Update, context: ContextTypes.DEFAULT_TYPE, folder_id: str) -> None:
+    """يعرض محتوى مجلد Drive كأزرار (نفس شجرة الموقع)."""
+    query = update.callback_query
+    try:
+        text, markup = await asyncio.to_thread(drive_keyboard, folder_id)
+    except Exception as exc:  # noqa: BLE001 - لا نُسقط البوت
+        log.warning("Drive: تعذر عرض المجلد %s: %s", folder_id, exc)
+        text = "تعذر الوصول إلى الكتالوج الآن. أعد المحاولة بعد قليل."
+        markup = menu_kb()
+    if query:
+        await query.answer()
+        try:
+            await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
+            return
+        except BadRequest as exc:
+            log.info("تعذر تعديل رسالة الكتالوج (%s)، سأرسل رسالة جديدة.", exc)
+    await update.effective_message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=markup)
+
+
+async def send_drive_file(update: Update, context: ContextTypes.DEFAULT_TYPE, file_id: str) -> None:
+    """يحمّل ملف Drive ويرسله كمستند (أو يرسل الرابط إذا كان أكبر من حد تلغرام)."""
+    query = update.callback_query
+    meta = _FILE_META.get(file_id)
+    if not meta:
+        meta = {
+            "title": "ملف",
+            "ext": "",
+            "url": "https://drive.google.com/file/d/%s/view" % file_id,
+        }
+    await query.answer("كنصيفط ليك الملف…")
+    chat_id = query.message.chat_id if query.message else update.effective_chat.id
+    await send_document_message(context, chat_id, {"name": _WEB_META.get("name") or "الكتالوج"}, meta, 1, 1)
+
+
 async def catalog_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     data = query.data or ""
@@ -836,6 +871,12 @@ async def catalog_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
             await query.answer("زر غير معروف.", show_alert=True)
             return
         await show_category(update, context, cat_idx)
+        return
+    if data.startswith("d:"):
+        await show_drive(update, context, data[2:])
+        return
+    if data.startswith("f:"):
+        await send_drive_file(update, context, data[2:])
         return
     if data.startswith("m:"):
         product = get_store(context).get(data.split(":", 1)[1])
@@ -891,7 +932,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     config = get_config(context)
     lines = [
         "<b>كيف تستعمل البوت</b>",
-        f"<b>{BTN_PREP}</b> - تصفح الأقسام ثم الآلات ثم ملفاتها.",
+        f"<b>{BTN_CATALOG}</b> - تصفح المجلدات ثم الملفات.",
         f"<b>{BTN_CONTACT}</b> - أرسل سؤالك للبائع.",
         f"<b>{BTN_MENU}</b> - الرجوع إلى القائمة الرئيسية من أي شاشة.",
         "/search - بحث سريع باسم الآلة (أو اكتب الاسم مباشرة).",
@@ -951,7 +992,7 @@ async def export_products(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 # ---------------------------------------------------------------------------
 (ASK_MESSAGE,) = range(1)
 
-MENU_TEXTS = {BTN_PREP, BTN_CONTACT, BTN_MENU, BTN_HELP}
+MENU_TEXTS = {BTN_CATALOG, BTN_PREP, BTN_CONTACT, BTN_MENU, BTN_HELP}
 
 
 async def ask_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -988,8 +1029,8 @@ async def ask_receive(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int
         return ASK_MESSAGE
     if text in MENU_TEXTS:
         context.user_data.pop("ask_product", None)
-        if text == BTN_PREP:
-            await show_categories(update, context)
+        if text in (BTN_CATALOG, BTN_PREP):
+            await show_drive(update, context, DRIVE_ROOT_ID)
         elif text == BTN_HELP:
             await help_command(update, context)
         else:
@@ -1282,8 +1323,8 @@ async def del_no(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 # ---------------------------------------------------------------------------
 async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (update.effective_message.text or "").strip()
-    if text == BTN_PREP:
-        await show_categories(update, context)
+    if text in (BTN_CATALOG, BTN_PREP):
+        await show_drive(update, context, DRIVE_ROOT_ID)
     elif text == BTN_MENU:
         await send_main_menu(update, context)
     elif text == BTN_HELP:
@@ -1369,7 +1410,7 @@ def register_handlers(application: Application) -> None:
         MessageHandler(
             filters.Regex(
                 "^(?:"
-                + "|".join(re.escape(b) for b in (BTN_PREP, BTN_MENU, BTN_HELP))
+                + "|".join(re.escape(b) for b in (BTN_CATALOG, BTN_PREP, BTN_MENU, BTN_HELP))
                 + ")$"
             ),
             menu_router,
@@ -1549,6 +1590,43 @@ def catalog_payload() -> Dict[str, Any]:
         _WEB_CACHE["key"] = key
         _WEB_CACHE["payload"] = payload
     return payload
+
+
+_DRIVE_FILES: Dict[str, str] = {}
+_DRIVE_PARENT: Dict[str, str] = {}
+_DRIVE_NAME: Dict[str, str] = {}
+_FILE_META: Dict[str, Dict[str, str]] = {}
+
+
+def drive_keyboard(folder_id: str) -> Tuple[str, InlineKeyboardMarkup]:
+    """أزرار تلغرام لمجلد Drive واحد: مجلدات فرعية + ملفات + رجوع."""
+    folder_id = folder_id or DRIVE_ROOT_ID
+    data = drive_children(folder_id)
+    rows: List[List[InlineKeyboardButton]] = []
+    for sub in data.get("folders") or []:
+        _DRIVE_PARENT[sub["id"]] = folder_id
+        _DRIVE_NAME[sub["id"]] = sub["name"]
+        rows.append([InlineKeyboardButton("📁 " + sub["name"][:58], callback_data="d:" + sub["id"])])
+    for fl in data.get("files") or []:
+        _FILE_META[fl["id"]] = {
+            "title": fl["title"],
+            "ext": fl.get("ext") or "",
+            "url": "https://drive.google.com/file/d/%s/view" % fl["id"],
+        }
+        rows.append([InlineKeyboardButton("📄 " + fl["title"][:58], callback_data="f:" + fl["id"])])
+    parent = _DRIVE_PARENT.get(folder_id)
+    if parent:
+        rows.append([InlineKeyboardButton("⬅️ رجوع", callback_data="d:" + parent)])
+    rows.append([InlineKeyboardButton(f"🏠 {BTN_MENU}", callback_data="menu")])
+    name = _DRIVE_NAME.get(folder_id) or _WEB_META.get("name") or "الكتالوج"
+    folders = len(data.get("folders") or [])
+    files = len(data.get("files") or [])
+    text = (
+        f"<b>{esc(name)}</b>\n"
+        f"{folders} مجلد · {files} ملف\n"
+        "اختر ما تريد 👇"
+    )
+    return text, InlineKeyboardMarkup(rows)
 
 
 def _rrect(px: bytearray, size: int, x0: int, y0: int, x1: int, y1: int, rad: int, color: Tuple[int, int, int, int]) -> None:
@@ -2098,10 +2176,13 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
             folders.append({"id": item["id"], "name": name[:80]})
             continue
         url, ext = _drive_file_ref(item)
-        files.append({"title": name[:120], "url": url, "ext": ext})
+        files.append({"id": item["id"], "title": name[:120], "url": url, "ext": ext})
     data = {"id": folder_id, "folders": folders, "files": files}
     with _DRIVE_LOCK:
         _DRIVE_CACHE[folder_id] = {"ts": now, "data": data}
+        for fl in files:
+            if fl.get("id"):
+                _DRIVE_FILES[str(fl["id"])] = str(fl.get("ext") or "")
         _DRIVE_KNOWN.add(folder_id)
         for sub in folders:
             _DRIVE_KNOWN.add(sub["id"])
@@ -2159,7 +2240,12 @@ class CatalogHandler(BaseHTTPRequestHandler):
             self._send(b"unavailable", "text/plain; charset=utf-8", send_body, cache="no-store", status=502)
             return
 
-        ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
+        with _DRIVE_LOCK:
+            known_ext = _DRIVE_FILES.get(fid)
+        ext = (known_ext or "").strip().lower()
+        inline_ok = ext == "pdf" and known_ext is not None
+        if not ext:
+            ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
         ctype = {
             "pdf": "application/pdf",
             "doc": "application/msword",
@@ -2183,7 +2269,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 self.send_header("Connection", "close")
             self.send_header(
                 "Content-Disposition",
-                'inline; filename="%s"; filename*=UTF-8\'\'%s' % (ascii_name, quote(fname, safe="")),
+                '%s; filename="%s"; filename*=UTF-8\'\'%s'
+                % ("inline" if inline_ok else "attachment", ascii_name, quote(fname, safe="")),
             )
             self.send_header("Cache-Control", "public, max-age=300")
             self.send_header("X-Content-Type-Options", "nosniff")
