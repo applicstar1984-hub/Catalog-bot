@@ -1414,7 +1414,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v6";
+const CACHE = "catalog-v7";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -2136,7 +2136,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _send_drive_file(self, path: str, send_body: bool) -> None:
-        """يمرّر الملف من Drive عبر نطاقنا: بلا شاشة اختيار حساب Google."""
+        """يمرّر الملف من Drive عبر نطاقنا بالتدفق: بلا شاشة اختيار حساب وبلا انتظار طويل."""
         rest = path[len("/f/"):]
         parts = rest.split("/", 1)
         fid = parts[0].strip()
@@ -2150,14 +2150,15 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 "https://drive.usercontent.google.com/download",
                 params={"id": fid, "export": "download"},
                 headers={"User-Agent": DRIVE_UA},
-                timeout=60,
+                stream=True,
+                timeout=(15, 180),
             )
             upstream.raise_for_status()
         except Exception as exc:  # noqa: BLE001
             log.warning("Drive: تعذر تمرير الملف %s: %s", fid, exc)
             self._send(b"unavailable", "text/plain; charset=utf-8", send_body, cache="no-store", status=502)
             return
-        data = upstream.content
+
         ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
         ctype = {
             "pdf": "application/pdf",
@@ -2169,16 +2170,35 @@ class CatalogHandler(BaseHTTPRequestHandler):
             "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
             "zip": "application/zip",
         }.get(ext) or upstream.headers.get("Content-Type") or "application/octet-stream"
-        safe_name = fname.replace('"', "").replace("\r", "").replace("\n", "")
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(data)))
-        self.send_header("Content-Disposition", 'inline; filename="%s"' % safe_name)
-        self.send_header("Cache-Control", "public, max-age=300")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        if send_body and data:
-            self.wfile.write(data)
+
+        ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", fname) or "document"
+        length = upstream.headers.get("Content-Length") or ""
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            if length.isdigit():
+                self.send_header("Content-Length", length)
+            else:
+                self.close_connection = True
+                self.send_header("Connection", "close")
+            self.send_header(
+                "Content-Disposition",
+                'inline; filename="%s"; filename*=UTF-8\'\'%s' % (ascii_name, quote(fname, safe="")),
+            )
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if send_body:
+                for chunk in upstream.iter_content(64 * 1024):
+                    if chunk:
+                        self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        finally:
+            try:
+                upstream.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     def _respond(self, send_body: bool) -> None:
         try:
