@@ -2138,7 +2138,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 (function(){
   "use strict";
   var stack = [], cache = Object.create(null), openFiles = Object.create(null);
-  var mode = "browse", stockRows = null;
+  var mode = "browse", stockRows = null, stockLimit = 40;
   var qEl = document.getElementById("q"),
       clearEl = document.getElementById("clear"),
       backEl = document.getElementById("back"),
@@ -2250,6 +2250,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 
   function openStock(){
     mode = "stock";
+    stockLimit = 40;
     backEl.classList.add("on");
     qEl.value = ""; clearEl.classList.remove("on");
     qEl.placeholder = "\u0627\u0644\u0645\u0631\u062c\u0639 \u0648\u0644\u0627 \u0627\u0644\u0648\u0635\u0641\u2026";
@@ -2278,6 +2279,8 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     render();
   }
 
+  window.__moreStock = function(){ stockLimit += 80; renderStock(); };
+
   function renderStock(){
     if (!stockRows){
       filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
@@ -2286,12 +2289,15 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     var raw = (qEl.value || "").trim();
     var qc = compact(raw), qn = norm(raw);
     var hits = [], i, r, shown;
-    for (i = 0; i < stockRows.length; i++){
-      r = stockRows[i];
-      if (!raw){ if (hits.length < 40) hits.push(r); continue; }
-      if ((qc && compact(r[0]).indexOf(qc) !== -1) || (qn && norm(r[1]).indexOf(qn) !== -1)) hits.push(r);
+    if (!raw){
+      hits = stockRows;
+    } else {
+      for (i = 0; i < stockRows.length; i++){
+        r = stockRows[i];
+        if ((qc && compact(r[0]).indexOf(qc) !== -1) || (qn && norm(r[1]).indexOf(qn) !== -1)) hits.push(r);
+      }
     }
-    shown = hits.slice(0, 80);
+    shown = hits.slice(0, stockLimit);
     var html = "";
     for (i = 0; i < shown.length; i++){
       r = shown[i];
@@ -2314,6 +2320,10 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
         + '<div class="meta">' + qchip
         + '<span class="chip loc">' + esc(r[2] || "\u2014") + '</span></div></div>';
     }
+    if (hits.length > shown.length){
+      html += '<button class="cat" type="button" style="margin:14px auto 0;display:block" onclick="window.__moreStock()">'
+        + '\u0632\u064a\u062f \u0627\u0644\u0642\u0637\u0639 (' + (hits.length - shown.length) + ' \u0628\u0627\u0642\u064a\u0646)</button>';
+    }
     if (!raw && !shown.length){
       filesEl.innerHTML = '<div class="empty">\u0627\u0644\u0645\u062e\u0632\u0648\u0646 \u0641\u0627\u0631\u063a \u062d\u0627\u0644\u064a\u0627.</div>';
       return;
@@ -2329,7 +2339,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (raw){
       subEl.textContent = hits.length + " \u0646\u062a\u064a\u062c\u0629" + (hits.length > shown.length ? " (\u0646\u0628\u064a\u0646 " + shown.length + ")" : "");
     } else {
-      subEl.textContent = stockRows.length + " \u0645\u0631\u062c\u0639 \u00b7 \u0643\u062a\u0628 \u0627\u0644\u0645\u0631\u062c\u0639 \u0644\u0644\u0628\u062d\u062b";
+      subEl.textContent = "\u0643\u0644 \u0627\u0644\u0642\u0637\u0639: " + stockRows.length + " \u00b7 \u0633\u0643\u0631\u0648\u0644\u064a \u0648\u0644\u0627 \u0643\u062a\u0628 \u0644\u0644\u0628\u062d\u062b";
     }
   }
 
