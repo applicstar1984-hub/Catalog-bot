@@ -2257,6 +2257,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     foldersEl.hidden = true; foldersEl.innerHTML = "";
     filesTitle.hidden = true;
     try { history.pushState({s: 1}, "", "#stock"); } catch (e) {}
+    setTimeout(function(){ try { qEl.focus(); } catch (e) {} }, 80);
     if (stockRows){ renderStock(); return; }
     filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
     subEl.textContent = "\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
@@ -2288,14 +2289,18 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     }
     var raw = (qEl.value || "").trim();
     var qc = compact(raw), qn = norm(raw);
-    var hits = [], i, r, shown;
     if (!raw){
-      hits = stockRows;
-    } else {
-      for (i = 0; i < stockRows.length; i++){
-        r = stockRows[i];
-        if ((qc && compact(r[0]).indexOf(qc) !== -1) || (qn && norm(r[1]).indexOf(qn) !== -1)) hits.push(r);
-      }
+      filesEl.innerHTML = '<div class="empty">\u0643\u062a\u0628 \u0627\u0644\u0645\u0631\u062c\u0639 \u062f\u064a\u0627\u0644 \u0627\u0644\u0642\u0637\u0639\u0629 (\u0645\u062b\u0644\u0627 0037634) \u0648\u0644\u0627 \u0643\u0644\u0645\u0629 \u0645\u0646 \u0627\u0644\u0648\u0635\u0641\u060c \u0648\u0623\u0646\u0627 \u0646\u0642\u0648\u0644 \u0644\u064a\u0643 \u0627\u0644\u0628\u0644\u0627\u0635\u0629 \u0648\u0627\u0644\u0643\u0645\u064a\u0629.</div>';
+      titleEl.textContent = "Gestion de stock";
+      titleEl.hidden = false;
+      crumbEl.hidden = true;
+      subEl.textContent = stockRows.length + " \u0642\u0637\u0639\u0629 \u0641\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
+      return;
+    }
+    var hits = [], i, r, shown;
+    for (i = 0; i < stockRows.length; i++){
+      r = stockRows[i];
+      if ((qc && compact(r[0]).indexOf(qc) !== -1) || (qn && norm(r[1]).indexOf(qn) !== -1)) hits.push(r);
     }
     shown = hits.slice(0, stockLimit);
     var html = "";
