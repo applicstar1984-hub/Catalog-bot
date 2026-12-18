@@ -15,6 +15,7 @@
 """
 
 import asyncio
+import csv
 import hashlib
 import html
 import io
@@ -363,9 +364,11 @@ def short_name(product: Dict[str, Any], limit: int = 40) -> str:
 # ---------------------------------------------------------------------------
 BTN_PREP = "Préparation"
 BTN_CATALOG = "📂 الكتالوج"
+BTN_STOCK = "📦 المخزون"
 BTN_CONTACT = "تواصل معنا"
 BTN_HELP = "ℹ️ مساعدة"
 BTN_MENU = "Menu Principal"
+STOCK_Q = 20
 
 # أقسام الكتالوج الكبرى في الويب (Préparation الآن، ثم La coupe وFormation).
 # كل آلة تنتمي لقسم عبر المفتاح "section" في products.json، والافتراضي Préparation.
@@ -415,7 +418,7 @@ HEADERS = {
 def main_menu_keyboard() -> ReplyKeyboardMarkup:
     """القائمة الرئيسية: Préparation ثم تواصل معنا (تبقى ظاهرة دائما)."""
     return ReplyKeyboardMarkup(
-        [[KeyboardButton(BTN_CATALOG)], [KeyboardButton(BTN_CONTACT)]],
+        [[KeyboardButton(BTN_CATALOG)], [KeyboardButton(BTN_STOCK)], [KeyboardButton(BTN_CONTACT)]],
         resize_keyboard=True,
         is_persistent=True,
     )
@@ -921,6 +924,119 @@ async def search_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     await do_search(update, context, text)
 
 
+# ---------------------------------------------------------------------------
+# المخزون: بحث بالمرجع أو بالوصف
+# ---------------------------------------------------------------------------
+def stock_matches(query: str, limit: int = 12) -> Tuple[int, List[List[str]]]:
+    """يرجع (عدد النتائج الكلي، أول limit نتيجة) مرتبة: مرجع مطابق، ثم يبدأ به، ثم يحتويه."""
+    q = " ".join((query or "").split()).lower()
+    if not q:
+        return 0, []
+    exact: List[List[str]] = []
+    starts: List[List[str]] = []
+    contains: List[List[str]] = []
+    for row in stock_rows():
+        ref = row[0] if len(row) > 0 else ""
+        desc = row[1] if len(row) > 1 else ""
+        loc = row[2] if len(row) > 2 else ""
+        ref_l, desc_l = ref.lower(), desc.lower()
+        item = [ref, desc, loc]
+        if ref_l == q:
+            exact.append(item)
+        elif ref_l.startswith(q):
+            starts.append(item)
+        elif q in ref_l or q in desc_l:
+            contains.append(item)
+    all_rows = exact + starts + contains
+    return len(all_rows), all_rows[:limit]
+
+
+def stock_lines(rows: List[List[str]]) -> List[str]:
+    out: List[str] = []
+    for ref, desc, loc in rows:
+        line = f"<b>{html.escape(ref)}</b>"
+        if desc:
+            line += f"\n{html.escape(desc)}"
+        line += f"\n📍 <code>{html.escape(loc)}</code> · ✅ متوفر"
+        out.append(line)
+    return out
+
+
+async def stock_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    await update.effective_message.reply_text(
+        "<b>📦 المخزون</b>\n"
+        "اكتب المرجع ولا كلمة من الوصف، وأنا نقول ليك فين كاينة القطعة.\n"
+        "مثال: <code>0037634</code> ولا <code>insulation</code>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=menu_kb(),
+    )
+    return STOCK_Q
+
+
+async def stock_search(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.effective_message.text or "").strip()
+    if not text:
+        return STOCK_Q
+    try:
+        total, rows = stock_matches(text)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("Stock: فشل البحث: %s", exc)
+        await update.effective_message.reply_text(
+            "تعذر تحميل المخزون دابا. عاود المحاولة من بعد شوية.", reply_markup=menu_kb()
+        )
+        return STOCK_Q
+    if not total:
+        await update.effective_message.reply_text(
+            f"ما لقيتش <b>{html.escape(text)}</b> فالمخزون.\n"
+            "جرب مرجع آخر ولا كلمة أخرى من الوصف.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=menu_kb(),
+        )
+        return STOCK_Q
+    head = f"<b>{total}</b> نتيجة" if total <= 12 else f"<b>{total}</b> نتيجة، هاك أول 12:"
+    body = head + "\n\n" + "\n\n".join(stock_lines(rows))
+    await update.effective_message.reply_text(
+        body, parse_mode=ParseMode.HTML, reply_markup=menu_kb(), disable_web_page_preview=True
+    )
+    return STOCK_Q
+
+
+async def stock_exit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    text = (update.effective_message.text or "").strip() if update.effective_message else ""
+    if text == BTN_CONTACT:
+        await ask_start(update, context)
+    else:
+        await menu_router(update, context)
+    return ConversationHandler.END
+
+
+async def stock_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    args = context.args or []
+    query = " ".join(args).strip()
+    if not query:
+        await update.effective_message.reply_text(
+            "استعمل: <code>/stock 0037634</code> ولا <code>/stock insulation</code>",
+            parse_mode=ParseMode.HTML,
+            reply_markup=menu_kb(),
+        )
+        return
+    total, rows = stock_matches(query)
+    if not total:
+        await update.effective_message.reply_text(
+            f"ما لقيتش <b>{html.escape(query)}</b> فالمخزون.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=menu_kb(),
+        )
+        return
+    head = f"<b>{total}</b> نتيجة" if total <= 12 else f"<b>{total}</b> نتيجة، هاك أول 12:"
+    await update.effective_message.reply_text(
+        head + "\n\n" + "\n\n".join(stock_lines(rows)),
+        parse_mode=ParseMode.HTML,
+        reply_markup=menu_kb(),
+        disable_web_page_preview=True,
+    )
+
+
 async def text_search(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (update.effective_message.text or "").strip()
     if not text:
@@ -933,6 +1049,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     lines = [
         "<b>كيف تستعمل البوت</b>",
         f"<b>{BTN_CATALOG}</b> - تصفح المجلدات ثم الملفات.",
+        f"<b>{BTN_STOCK}</b> - بحث في المخزون بالمرجع ولا بالوصف (/stock).",
         f"<b>{BTN_CONTACT}</b> - أرسل سؤالك للبائع.",
         f"<b>{BTN_MENU}</b> - الرجوع إلى القائمة الرئيسية من أي شاشة.",
         "/search - بحث سريع باسم الآلة (أو اكتب الاسم مباشرة).",
@@ -1329,6 +1446,12 @@ async def menu_router(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await send_main_menu(update, context)
     elif text == BTN_HELP:
         await help_command(update, context)
+    elif text == BTN_STOCK:
+        await update.effective_message.reply_text(
+            "<b>📦 المخزون</b>\nاكتب المرجع ولا كلمة من الوصف.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=menu_kb(),
+        )
     else:  # BTN_CONTACT يدخل محادثة البائع قبل هذا المعالج
         await send_main_menu(update, context)
 
@@ -1397,6 +1520,26 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("menu", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("search", search_command))
+    application.add_handler(CommandHandler("stock", stock_command))
+    stock_conv = ConversationHandler(
+        entry_points=[MessageHandler(filters.Regex(f"^{re.escape(BTN_STOCK)}$"), stock_start)],
+        states={STOCK_Q: [MessageHandler(filters.TEXT & ~filters.COMMAND, stock_search)]},
+        fallbacks=[
+            MessageHandler(
+                filters.Regex(
+                    "^(?:"
+                    + "|".join(re.escape(b) for b in (BTN_CATALOG, BTN_PREP, BTN_MENU, BTN_HELP, BTN_CONTACT))
+                    + ")$"
+                ),
+                stock_exit,
+            ),
+            CommandHandler("start", stock_exit),
+        ],
+        name="stock",
+        allow_reentry=True,
+        persistent=False,
+    )
+    application.add_handler(stock_conv)
     application.add_handler(CommandHandler("myid", myid))
     application.add_handler(CommandHandler("export", export_products))
     application.add_handler(contact_conv)
@@ -1455,7 +1598,7 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v7";
+const CACHE = "catalog-v10";
 const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -1590,6 +1733,49 @@ def catalog_payload() -> Dict[str, Any]:
         _WEB_CACHE["key"] = key
         _WEB_CACHE["payload"] = payload
     return payload
+
+
+STOCK_CSV_URL = _env("STOCK_CSV_URL") or (
+    "https://docs.google.com/spreadsheets/d/13su20kaSo1tpG-U4v8Zx1LTibX8DgcxO/export?format=csv"
+)
+STOCK_TTL = 600
+_STOCK_CACHE: Dict[str, Any] = {"ts": 0.0, "rows": []}
+_STOCK_LOCK = threading.Lock()
+
+
+def stock_rows() -> List[List[str]]:
+    """جدول المخزون من Google Sheets: [المرجع، الوصف، البلاصة]. كاش 10 دقائق."""
+    now = time.time()
+    with _STOCK_LOCK:
+        if _STOCK_CACHE["rows"] and now - float(_STOCK_CACHE["ts"]) < STOCK_TTL:
+            return _STOCK_CACHE["rows"]
+    try:
+        resp = requests.get(STOCK_CSV_URL, headers={"User-Agent": DRIVE_UA}, timeout=30)
+        resp.raise_for_status()
+        rows: List[List[str]] = []
+        for idx, raw in enumerate(csv.reader(io.StringIO(resp.text))):
+            if not raw:
+                continue
+            cells = [" ".join(str(c).split()) for c in raw]
+            if idx == 0 and cells and cells[0].lower().startswith("part"):
+                continue
+            if not cells or not cells[0]:
+                continue
+            rows.append(
+                [
+                    cells[0][:80],
+                    (cells[1] if len(cells) > 1 else "")[:120],
+                    (cells[2] if len(cells) > 2 else "")[:40],
+                ]
+            )
+    except Exception as exc:  # noqa: BLE001 - الشبكة لا تُسقط الكتالوج
+        log.warning("Stock: تعذر تحميل جدول المخزون: %s", exc)
+        with _STOCK_LOCK:
+            return _STOCK_CACHE["rows"] or []
+    with _STOCK_LOCK:
+        _STOCK_CACHE["ts"] = now
+        _STOCK_CACHE["rows"] = rows
+    return rows
 
 
 _DRIVE_FILES: Dict[str, str] = {}
@@ -1825,6 +2011,19 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   margin:18px 2px 10px; padding-top:8px; border-top:1px solid var(--line)}
 .cathead:first-child{border-top:0; margin-top:2px; padding-top:0}
 .cathead span{font-size:11.5px; font-weight:600; letter-spacing:0; text-transform:none; color:var(--muted); white-space:nowrap}
+.stockcard{display:flex;align-items:center;gap:11px;margin:0 0 14px;padding:15px 16px;
+  border:1px solid var(--line);background:var(--card);border-radius:14px;width:100%;cursor:pointer;
+  font-family:inherit;color:var(--ink);text-align:left}
+.stockcard .fico{width:42px;height:42px;flex:0 0 42px;border-radius:12px;background:#f59e0b22;color:#f59e0b;display:grid;place-items:center}
+.stockcard b{font-size:17px;display:block;flex:1 1 auto}
+.stockcard small{display:block;margin-top:3px;font-size:12px;color:var(--muted);font-weight:400}
+.stockrow{background:var(--card);border:1px solid var(--line);border-left:3px solid #22c55e;border-radius:12px;padding:12px 13px;margin-bottom:8px}
+.stockrow .pn{font-weight:700;font-size:15px;word-break:break-all}
+.stockrow .ds{font-size:13px;color:var(--muted);margin-top:3px}
+.stockrow .meta{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
+.chip{font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 10px}
+.chip.ok{background:#22c55e22;color:#16a34a}
+.chip.loc{background:#38bdf822;color:#0284c7}
 .grid.one{grid-template-columns:1fr}
 .fcard.big{padding:20px 18px;min-height:86px}
 .fcard.big b{font-size:20px}
@@ -1880,6 +2079,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 (function(){
   "use strict";
   var stack = [], cache = Object.create(null), openFiles = Object.create(null);
+  var mode = "browse", stockRows = null;
   var qEl = document.getElementById("q"),
       clearEl = document.getElementById("clear"),
       backEl = document.getElementById("back"),
@@ -1929,6 +2129,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   function currentId(){ return stack.length ? stack[stack.length - 1].id : ""; }
 
   function render(){
+    if (mode === "stock"){ renderStock(); return; }
     var node = cache[currentId()];
     if (!node) return;
     var q = norm(qEl.value.trim());
@@ -1940,7 +2141,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 
     var big = stack.length === 0;
     foldersEl.className = big ? "grid one" : "grid";
-    var fh = "";
+    var fh = big && !q ? stockCardHtml() : "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
       fh += '<button class="cat fcard' + (big ? " big" : "") + '" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
@@ -1976,6 +2177,89 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (q) subEl.textContent = folders.length + " dossier(s) · " + files.length + " fichier(s)";
   }
 
+  function stockCardHtml(){
+    return '<button class="stockcard" type="button" id="openStock">'
+      + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4 9 4v8l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v8"/></svg></span>'
+      + '<span style="flex:1 1 auto"><b>\u0627\u0644\u0645\u062e\u0632\u0648\u0646</b>'
+      + '<small>\u0642\u0644\u0628 \u0639\u0644\u0649 \u0627\u0644\u0645\u0631\u062c\u0639 \u0648\u0627\u0644\u0628\u0644\u0627\u0635\u0629</small></span>'
+      + '<span class="fchev">\u203a</span></button>';
+  }
+
+  function compact(s){
+    return String(s == null ? "" : s).toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
+  }
+
+  function openStock(){
+    mode = "stock";
+    backEl.classList.add("on");
+    qEl.value = ""; clearEl.classList.remove("on");
+    qEl.placeholder = "\u0627\u0644\u0645\u0631\u062c\u0639 \u0648\u0644\u0627 \u0627\u0644\u0648\u0635\u0641\u2026";
+    foldersEl.hidden = true; foldersEl.innerHTML = "";
+    filesTitle.hidden = true;
+    try { history.pushState({s: 1}, "", "#stock"); } catch (e) {}
+    if (stockRows){ renderStock(); return; }
+    filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
+    subEl.textContent = "\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
+    fetch("/api/stock", {cache: "no-store"})
+      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(json){ stockRows = json.rows || []; renderStock(); })
+      .catch(function(){
+        stockRows = null;
+        filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0645\u062e\u0632\u0648\u0646. \u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">R\u00e9essayer</button></div>';
+        subEl.textContent = "Hors ligne";
+      });
+  }
+
+  function closeStock(){
+    mode = "browse";
+    qEl.value = ""; clearEl.classList.remove("on");
+    qEl.placeholder = "Rechercher\u2026";
+    filesTitle.hidden = true;
+    foldersEl.hidden = false;
+    render();
+  }
+
+  function renderStock(){
+    if (!stockRows){
+      filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
+      return;
+    }
+    var raw = (qEl.value || "").trim();
+    var qc = compact(raw), qn = norm(raw);
+    var hits = [], i, r, shown;
+    for (i = 0; i < stockRows.length; i++){
+      r = stockRows[i];
+      if (!raw){ if (hits.length < 40) hits.push(r); continue; }
+      if ((qc && compact(r[0]).indexOf(qc) !== -1) || (qn && norm(r[1]).indexOf(qn) !== -1)) hits.push(r);
+    }
+    shown = hits.slice(0, 80);
+    var html = "";
+    for (i = 0; i < shown.length; i++){
+      r = shown[i];
+      html += '<div class="stockrow"><div class="pn">' + esc(r[0]) + '</div>'
+        + (r[1] ? '<div class="ds">' + esc(r[1]) + '</div>' : '')
+        + '<div class="meta"><span class="chip ok">\u0645\u062a\u0648\u0641\u0631 \u2713</span>'
+        + '<span class="chip loc">' + esc(r[2] || "\u2014") + '</span></div></div>';
+    }
+    if (!raw && !shown.length){
+      filesEl.innerHTML = '<div class="empty">\u0627\u0644\u0645\u062e\u0632\u0648\u0646 \u0641\u0627\u0631\u063a \u062d\u0627\u0644\u064a\u0627.</div>';
+      return;
+    }
+    if (raw && !shown.length){
+      filesEl.innerHTML = '<div class="empty">\u0645\u0627 \u0643\u0627\u064a\u0646\u0634 \u0641\u064a \u0627\u0644\u0645\u062e\u0632\u0648\u0646: \u00ab ' + esc(raw) + ' \u00bb</div>';
+    } else {
+      filesEl.innerHTML = html;
+    }
+    titleEl.textContent = "\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
+    titleEl.hidden = false;
+    crumbEl.hidden = true;
+    if (raw){
+      subEl.textContent = hits.length + " \u0646\u062a\u064a\u062c\u0629" + (hits.length > shown.length ? " (\u0646\u0628\u064a\u0646 " + shown.length + ")" : "");
+    } else {
+      subEl.textContent = stockRows.length + " \u0645\u0631\u062c\u0639 \u00b7 \u0643\u062a\u0628 \u0627\u0644\u0645\u0631\u062c\u0639 \u0644\u0644\u0628\u062d\u062b";
+    }
+  }
+
   function load(id, cb){
     if (cache[id]){ render(); if (cb) cb(); return; }
     foldersEl.innerHTML = "";
@@ -1991,6 +2275,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   }
 
   foldersEl.addEventListener("click", function(ev){
+    if (ev.target.closest("#openStock")){ openStock(); return; }
     var btn = ev.target.closest("[data-id]");
     if (!btn) return;
     stack.push({id: btn.dataset.id, name: btn.dataset.name});
@@ -2001,6 +2286,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   });
 
   window.addEventListener("popstate", function(){
+    if (mode === "stock"){ closeStock(); return; }
     if (!stack.length) return;
     stack.pop();
     qEl.value = ""; clearEl.classList.remove("on");
@@ -2009,6 +2295,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   });
 
   backEl.addEventListener("click", function(){
+    if (mode === "stock"){ closeStock(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (!stack.length) return;
     stack.pop();
     qEl.value = ""; clearEl.classList.remove("on");
@@ -2021,10 +2308,10 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   qEl.addEventListener("input", function(){
     clearEl.classList.toggle("on", qEl.value.length > 0);
     if (t) clearTimeout(t);
-    t = setTimeout(render, 120);
+    t = setTimeout(function(){ if (mode === "stock") renderStock(); else render(); }, 120);
   });
   clearEl.addEventListener("click", function(){
-    qEl.value = ""; clearEl.classList.remove("on"); render(); qEl.focus();
+    qEl.value = ""; clearEl.classList.remove("on"); if (mode === "stock") renderStock(); else render(); qEl.focus();
   });
 
   load("");
@@ -2296,6 +2583,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 self._send_drive_file(path, send_body)
             elif path == "/.well-known/assetlinks.json":
                 self._send(ASSETLINKS_JSON.encode("utf-8"), "application/json", send_body, cache="public, max-age=3600")
+            elif path == "/api/stock":
+                rows = stock_rows()
+                body = json.dumps({"count": len(rows), "rows": rows}, ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/list":
                 query = parse_qs(urlsplit(self.path).query)
                 folder_id = (query.get("id") or [""])[0].strip() or DRIVE_ROOT_ID
