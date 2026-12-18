@@ -364,7 +364,7 @@ def short_name(product: Dict[str, Any], limit: int = 40) -> str:
 # ---------------------------------------------------------------------------
 BTN_PREP = "Préparation"
 BTN_CATALOG = "📂 الكتالوج"
-BTN_STOCK = "📦 المخزون"
+BTN_STOCK = "📦 Gestion de stock"
 BTN_CONTACT = "تواصل معنا"
 BTN_HELP = "ℹ️ مساعدة"
 BTN_MENU = "Menu Principal"
@@ -953,11 +953,24 @@ def stock_matches(query: str, limit: int = 12) -> Tuple[int, List[List[str]]]:
 
 def stock_lines(rows: List[List[str]]) -> List[str]:
     out: List[str] = []
-    for ref, desc, loc in rows:
+    for row in rows:
+        ref = row[0] if len(row) > 0 else ""
+        desc = row[1] if len(row) > 1 else ""
+        loc = row[2] if len(row) > 2 else ""
+        qty = (row[3] if len(row) > 3 else "").strip()
+        if qty == "":
+            state = "✅ متوفر"
+        else:
+            digits = "".join(ch for ch in qty if ch.isdigit() or ch == "-")
+            if digits.lstrip("-").isdigit():
+                num = int(digits)
+                state = f"📦 باقي {num}" if num > 0 else "❌ 0 · ما كاينش"
+            else:
+                state = f"📦 {qty}"
         line = f"<b>{html.escape(ref)}</b>"
         if desc:
             line += f"\n{html.escape(desc)}"
-        line += f"\n📍 <code>{html.escape(loc)}</code> · ✅ متوفر"
+        line += f"\n📍 <code>{html.escape(loc)}</code> · {state}"
         out.append(line)
     return out
 
@@ -1743,8 +1756,68 @@ _STOCK_CACHE: Dict[str, Any] = {"ts": 0.0, "rows": []}
 _STOCK_LOCK = threading.Lock()
 
 
+STOCK_HEADER_HINTS = {
+    "ref": ("part", "ref", "code", "article", "\u0645\u0631\u062c\u0639", "\u0631\u0645\u0632"),
+    "desc": ("desc", "discr", "design", "libel", "libell", "nom", "\u0648\u0635\u0641", "\u0627\u0633\u0645"),
+    "loc": ("emp", "empl", "location", "emplacement", "blas", "\u0628\u0644\u0627\u0635", "\u0645\u0648\u0642\u0639", "magasin", "rayon"),
+    "qty": ("qte", "qt\u00e9", "quant", "qty", "stock", "\u0643\u0645\u064a", "\u0639\u062f\u062f", "dispo"),
+}
+
+
+def _stock_header_map(cells: List[str]) -> Optional[Dict[str, int]]:
+    """إذا كان السطر الأول عناوين، يرجع مكان كل عمود. وإلا None."""
+    found: Dict[str, int] = {}
+    for idx, cell in enumerate(cells):
+        low = cell.strip().lower()
+        if not low:
+            continue
+        for key, hints in STOCK_HEADER_HINTS.items():
+            if key in found:
+                continue
+            if any(hint in low for hint in hints):
+                found[key] = idx
+                break
+    if "ref" in found and ("desc" in found or "loc" in found):
+        return found
+    return None
+
+
+def _parse_stock_csv(text: str) -> List[List[str]]:
+    """[المرجع، الوصف، البلاصة، الكمية] - الكمية فارغة إذا ما كانتش فالجدول."""
+    raw_rows = [r for r in csv.reader(io.StringIO(text)) if r and any(str(c).strip() for c in r)]
+    if not raw_rows:
+        return []
+    cells0 = [" ".join(str(c).split()) for c in raw_rows[0]]
+    mapping = _stock_header_map(cells0)
+    rows: List[List[str]] = []
+    data = raw_rows[1:] if mapping else raw_rows
+    for raw in data:
+        cells = [" ".join(str(c).split()) for c in raw]
+        if not cells or not cells[0]:
+            continue
+        if mapping:
+            def pick(key: str, limit: int) -> str:
+                idx = mapping.get(key)
+                if idx is None or idx >= len(cells):
+                    return ""
+                return cells[idx][:limit]
+            ref = pick("ref", 80)
+            desc = pick("desc", 120)
+            loc = pick("loc", 40)
+            qty = pick("qty", 20)
+        else:
+            ref = cells[0][:80]
+            desc = (cells[1] if len(cells) > 1 else "")[:120]
+            loc = (cells[2] if len(cells) > 2 else "")[:40]
+            qty = (cells[3] if len(cells) > 3 else "")[:20]
+        if not ref:
+            continue
+        rows.append([ref, desc, loc, qty])
+    return rows
+
+
 def stock_rows() -> List[List[str]]:
-    """جدول المخزون من Google Sheets: [المرجع، الوصف، البلاصة]. كاش 10 دقائق."""
+    """جدول المخزون من Google Sheets: [المرجع، الوصف، البلاصة، الكمية]. كاش 10 دقائق."""
     now = time.time()
     with _STOCK_LOCK:
         if _STOCK_CACHE["rows"] and now - float(_STOCK_CACHE["ts"]) < STOCK_TTL:
@@ -1752,22 +1825,7 @@ def stock_rows() -> List[List[str]]:
     try:
         resp = requests.get(STOCK_CSV_URL, headers={"User-Agent": DRIVE_UA}, timeout=30)
         resp.raise_for_status()
-        rows: List[List[str]] = []
-        for idx, raw in enumerate(csv.reader(io.StringIO(resp.text))):
-            if not raw:
-                continue
-            cells = [" ".join(str(c).split()) for c in raw]
-            if idx == 0 and cells and cells[0].lower().startswith("part"):
-                continue
-            if not cells or not cells[0]:
-                continue
-            rows.append(
-                [
-                    cells[0][:80],
-                    (cells[1] if len(cells) > 1 else "")[:120],
-                    (cells[2] if len(cells) > 2 else "")[:40],
-                ]
-            )
+        rows = _parse_stock_csv(resp.text)
     except Exception as exc:  # noqa: BLE001 - الشبكة لا تُسقط الكتالوج
         log.warning("Stock: تعذر تحميل جدول المخزون: %s", exc)
         with _STOCK_LOCK:
@@ -2024,6 +2082,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .chip{font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 10px}
 .chip.ok{background:#22c55e22;color:#16a34a}
 .chip.loc{background:#38bdf822;color:#0284c7}
+.chip.out{background:#ef444422;color:#dc2626}
 .grid.one{grid-template-columns:1fr}
 .fcard.big{padding:20px 18px;min-height:86px}
 .fcard.big b{font-size:20px}
@@ -2180,8 +2239,8 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   function stockCardHtml(){
     return '<button class="stockcard" type="button" id="openStock">'
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4 9 4v8l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v8"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>\u0627\u0644\u0645\u062e\u0632\u0648\u0646</b>'
-      + '<small>\u0642\u0644\u0628 \u0639\u0644\u0649 \u0627\u0644\u0645\u0631\u062c\u0639 \u0648\u0627\u0644\u0628\u0644\u0627\u0635\u0629</small></span>'
+      + '<span style="flex:1 1 auto"><b>Gestion de stock</b>'
+      + '<small>\u0627\u0644\u0645\u0631\u062c\u0639\u060c \u0627\u0644\u0648\u0635\u0641\u060c \u0627\u0644\u0628\u0644\u0627\u0635\u0629\u060c \u0627\u0644\u0643\u0645\u064a\u0629</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
@@ -2236,9 +2295,23 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     var html = "";
     for (i = 0; i < shown.length; i++){
       r = shown[i];
+      var qtyRaw = (r[3] == null ? "" : String(r[3]).trim());
+      var qchip;
+      if (qtyRaw === ""){
+        qchip = '<span class="chip ok">\u0645\u062a\u0648\u0641\u0631 \u2713</span>';
+      } else {
+        var qnum = parseInt(qtyRaw.replace(/[^0-9-]/g, ""), 10);
+        if (isNaN(qnum)){
+          qchip = '<span class="chip loc">' + esc(qtyRaw) + '</span>';
+        } else if (qnum > 0){
+          qchip = '<span class="chip ok">\u0628\u0627\u0642\u064a ' + qnum + '</span>';
+        } else {
+          qchip = '<span class="chip out">0 \u00b7 \u0645\u0627 \u0643\u0627\u064a\u0646\u0634</span>';
+        }
+      }
       html += '<div class="stockrow"><div class="pn">' + esc(r[0]) + '</div>'
         + (r[1] ? '<div class="ds">' + esc(r[1]) + '</div>' : '')
-        + '<div class="meta"><span class="chip ok">\u0645\u062a\u0648\u0641\u0631 \u2713</span>'
+        + '<div class="meta">' + qchip
         + '<span class="chip loc">' + esc(r[2] || "\u2014") + '</span></div></div>';
     }
     if (!raw && !shown.length){
@@ -2250,7 +2323,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     } else {
       filesEl.innerHTML = html;
     }
-    titleEl.textContent = "\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
+    titleEl.textContent = "Gestion de stock";
     titleEl.hidden = false;
     crumbEl.hidden = true;
     if (raw){
