@@ -2765,6 +2765,204 @@ _DRIVE_CACHE: Dict[str, Dict[str, Any]] = {}
 _DRIVE_KNOWN = {DRIVE_ROOT_ID}
 _DRIVE_LOCK = threading.Lock()
 
+# ---------------------------------------------------------------------------
+# Google Drive بحساب خدمة (service account): Drive يبقى خاص، والتطبيق وحدو كيدخل
+# ---------------------------------------------------------------------------
+_SA_LOCK = threading.Lock()
+_SA_CACHE: Dict[str, Any] = {"token": "", "exp": 0.0, "info": None}
+_SA_PEM_CACHE: Dict[str, Any] = {"n": None, "e": None, "d": None}
+_SA_DIGEST_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
+_SA_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+
+
+def _sa_info() -> Optional[Dict[str, Any]]:
+    """قراءة مفتاح حساب الخدمة من GOOGLE_SA_JSON (JSON خام أو base64)."""
+    with _SA_LOCK:
+        if _SA_CACHE["info"] is not None:
+            return _SA_CACHE["info"] or None
+    raw = (_env("GOOGLE_SA_JSON") or "").strip()
+    info: Optional[Dict[str, Any]] = None
+    if raw:
+        try:
+            if not raw.startswith("{"):
+                raw = base64.b64decode(raw).decode("utf-8")
+            data = json.loads(raw)
+            if data.get("client_email") and data.get("private_key"):
+                info = data
+            else:
+                log.warning("Drive SA: المفتاح ناقص (client_email / private_key)")
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Drive SA: تعذر قراءة GOOGLE_SA_JSON: %s", exc)
+    with _SA_LOCK:
+        _SA_CACHE["info"] = info or {}
+    return info
+
+
+def _sa_on() -> bool:
+    return _sa_info() is not None
+
+
+def _der_read(buf: bytes, pos: int):
+    tag = buf[pos]; pos += 1
+    ln = buf[pos]; pos += 1
+    if ln & 0x80:
+        n = ln & 0x7F
+        ln = int.from_bytes(buf[pos:pos + n], "big"); pos += n
+    return tag, buf[pos:pos + ln], pos + ln
+
+
+def _sa_key() -> Tuple[int, int, int]:
+    """(n, e, d) من مفتاح PKCS#8 PEM."""
+    if _SA_PEM_CACHE["n"]:
+        return _SA_PEM_CACHE["n"], _SA_PEM_CACHE["e"], _SA_PEM_CACHE["d"]
+    info = _sa_info() or {}
+    pem = str(info.get("private_key") or "")
+    body = "".join(line for line in pem.splitlines() if line and not line.startswith("-----"))
+    der = base64.b64decode(body)
+    _, seq, _ = _der_read(der, 0)
+    pos = 0
+    _, _ver, pos = _der_read(seq, pos)
+    _, _alg, pos = _der_read(seq, pos)
+    _, octets, pos = _der_read(seq, pos)
+    _, rsaseq, _ = _der_read(octets, 0)
+    p = 0
+    _, _v, p = _der_read(rsaseq, p)
+    _, n, p = _der_read(rsaseq, p)
+    _, e, p = _der_read(rsaseq, p)
+    _, d, p = _der_read(rsaseq, p)
+    n_i, e_i, d_i = int.from_bytes(n, "big"), int.from_bytes(e, "big"), int.from_bytes(d, "big")
+    _SA_PEM_CACHE.update({"n": n_i, "e": e_i, "d": d_i})
+    return n_i, e_i, d_i
+
+
+def _b64u(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _rs256(message: bytes) -> bytes:
+    n, _e, d = _sa_key()
+    digest_info = _SA_DIGEST_INFO + hashlib.sha256(message).digest()
+    size = (n.bit_length() + 7) // 8
+    em = b"\x00\x01" + b"\xff" * (size - len(digest_info) - 3) + b"\x00" + digest_info
+    return pow(int.from_bytes(em, "big"), d, n).to_bytes(size, "big")
+
+
+def _sa_token(force: bool = False) -> str:
+    """توكن OAuth2 من حساب الخدمة (JWT grant)، مع كاش ساعة."""
+    now = time.time()
+    with _SA_LOCK:
+        if not force and _SA_CACHE["token"] and now < float(_SA_CACHE["exp"]) - 120:
+            return str(_SA_CACHE["token"])
+    info = _sa_info() or {}
+    token_uri = str(info.get("token_uri") or "https://oauth2.googleapis.com/token")
+    header = {"alg": "RS256", "typ": "JWT"}
+    claims = {
+        "iss": str(info.get("client_email") or ""),
+        "scope": _SA_SCOPE,
+        "aud": token_uri,
+        "iat": int(now),
+        "exp": int(now) + 3600,
+    }
+    signing_input = (
+        _b64u(json.dumps(header, separators=(",", ":")).encode("utf-8"))
+        + "."
+        + _b64u(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
+    )
+    assertion = signing_input + "." + _b64u(_rs256(signing_input.encode("utf-8")))
+    resp = requests.post(
+        token_uri,
+        data={"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer", "assertion": assertion},
+        timeout=25,
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    token = str(payload.get("access_token") or "")
+    if not token:
+        raise RuntimeError("Drive SA: لا يوجد access_token")
+    with _SA_LOCK:
+        _SA_CACHE["token"] = token
+        _SA_CACHE["exp"] = now + float(payload.get("expires_in") or 3600)
+    return token
+
+
+def _sa_list(folder_id: str) -> List[Dict[str, str]]:
+    """أبناء مجلد عبر Drive API (بدل قراءة الصفحة العمومية)."""
+    out: List[Dict[str, str]] = []
+    page = ""
+    for _ in range(20):
+        params = {
+            "q": "'%s' in parents and trashed = false" % folder_id,
+            "fields": "nextPageToken,files(id,name,mimeType,size)",
+            "pageSize": "1000",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        }
+        if page:
+            params["pageToken"] = page
+        resp = requests.get(
+            "https://www.googleapis.com/drive/v3/files",
+            params=params,
+            headers={"Authorization": "Bearer " + _sa_token()},
+            timeout=25,
+        )
+        if resp.status_code == 401:
+            params["pageToken"] = page
+            resp = requests.get(
+                "https://www.googleapis.com/drive/v3/files",
+                params=params,
+                headers={"Authorization": "Bearer " + _sa_token(force=True)},
+                timeout=25,
+            )
+        resp.raise_for_status()
+        data = resp.json()
+        for item in data.get("files") or []:
+            out.append(
+                {
+                    "id": str(item.get("id") or ""),
+                    "name": str(item.get("name") or ""),
+                    "mime": str(item.get("mimeType") or ""),
+                }
+            )
+        page = str(data.get("nextPageToken") or "")
+        if not page:
+            break
+    return out
+
+
+def _sa_download(fid: str, ext: str):
+    """استجابة تدفّق لملف Drive عبر API: تحويل لمستندات Google أو تنزيل مباشر."""
+    token = _sa_token()
+    export_map = {
+        "doc": "application/pdf",
+        "xls": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt": "application/pdf",
+    }
+    if ext in export_map:
+        url = "https://www.googleapis.com/drive/v3/files/%s/export" % fid
+        params = {"mimeType": export_map[ext]}
+    else:
+        url = "https://www.googleapis.com/drive/v3/files/%s" % fid
+        params = {"alt": "media", "supportsAllDrives": "true"}
+    resp = requests.get(
+        url,
+        params=params,
+        headers={"Authorization": "Bearer " + token},
+        stream=True,
+        timeout=(15, 180),
+    )
+    if resp.status_code == 401:
+        resp.close()
+        resp = requests.get(
+            url,
+            params=params,
+            headers={"Authorization": "Bearer " + _sa_token(force=True)},
+            stream=True,
+            timeout=(15, 180),
+        )
+    resp.raise_for_status()
+    return resp
+
+
 _GOOGLE_DOC_URLS = {
     "application/vnd.google-apps.document": ("https://docs.google.com/document/d/%s/edit", "doc"),
     "application/vnd.google-apps.spreadsheet": ("https://docs.google.com/spreadsheets/d/%s/edit", "xls"),
@@ -2773,7 +2971,12 @@ _GOOGLE_DOC_URLS = {
 
 
 def _drive_list_raw(folder_id: str) -> List[Dict[str, str]]:
-    """أبناء مجلد واحد من صفحته العمومية (اسم + معرّف + نوع)."""
+    """أبناء مجلد واحد: عبر Drive API إذا كان حساب الخدمة مضبوطا، وإلا من الصفحة العمومية."""
+    if _sa_on():
+        try:
+            return _sa_list(folder_id)
+        except Exception as exc:  # noqa: BLE001 - نرجع للطريقة العمومية حتى يتصلح الإعداد
+            log.warning("Drive SA: تعذرت القراءة (%s) - سأستعمل الصفحة العمومية", exc)
     url = "https://drive.google.com/drive/folders/" + folder_id
     resp = requests.get(
         url,
@@ -2802,9 +3005,63 @@ def _drive_list_raw(folder_id: str) -> List[Dict[str, str]]:
     return out
 
 
+_MIME_EXT = {
+    "application/pdf": "pdf",
+    "application/msword": "doc",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "application/vnd.ms-excel": "xls",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+    "application/vnd.ms-powerpoint": "ppt",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx",
+    "application/zip": "zip",
+    "application/x-rar-compressed": "rar",
+    "text/plain": "txt",
+    "text/csv": "csv",
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "video/mp4": "mp4",
+}
+_EXT_CT = {
+    "pdf": "application/pdf",
+    "doc": "application/msword",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "xls": "application/vnd.ms-excel",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "ppt": "application/vnd.ms-powerpoint",
+    "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "zip": "application/zip",
+    "txt": "text/plain; charset=utf-8",
+    "csv": "text/csv; charset=utf-8",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "png": "image/png",
+    "gif": "image/gif",
+    "webp": "image/webp",
+    "mp4": "video/mp4",
+}
+_CT_EXT = {v.split(";")[0]: k for k, v in _EXT_CT.items()}
+_INLINE_EXT = {"pdf", "jpg", "jpeg", "png", "gif", "webp", "txt"}
+
+
 def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
     mime = item.get("mime") or ""
     fid = item.get("id") or ""
+    if _sa_on():
+        ext = {"application/vnd.google-apps.document": "pdf",
+               "application/vnd.google-apps.spreadsheet": "xlsx",
+               "application/vnd.google-apps.presentation": "pdf"}.get(mime, "")
+        name = " ".join(str(item.get("name") or "").split())
+        if ext:
+            return "/f/%s/%s.%s" % (fid, quote(name or "document", safe=""), ext), ext
+        ext = _MIME_EXT.get(mime, "")
+        if not ext:
+            ext = name.rsplit(".", 1)[-1].lower()[:5] if "." in name else ""
+        fname = name or "document"
+        if ext and not fname.lower().endswith("." + ext):
+            fname = fname + "." + ext
+        return "/f/%s/%s" % (fid, quote(fname, safe="")), ext or "file"
     if mime in _GOOGLE_DOC_URLS:
         tpl, ext = _GOOGLE_DOC_URLS[mime]
         return tpl % fid, ext
@@ -2892,15 +3149,31 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
             self._send(b"bad id", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
             return
+        with _DRIVE_LOCK:
+            known_ext = _DRIVE_FILES.get(fid)
         try:
-            upstream = requests.get(
-                "https://drive.usercontent.google.com/download",
-                params={"id": fid, "export": "download"},
-                headers={"User-Agent": DRIVE_UA},
-                stream=True,
-                timeout=(15, 180),
-            )
-            upstream.raise_for_status()
+            if _sa_on():
+                try:
+                    upstream = _sa_download(fid, (known_ext or "").strip().lower())
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("Drive SA: تعذر تنزيل %s (%s) - سأستعمل التنزيل العمومي", fid, exc)
+                    upstream = requests.get(
+                        "https://drive.usercontent.google.com/download",
+                        params={"id": fid, "export": "download"},
+                        headers={"User-Agent": DRIVE_UA},
+                        stream=True,
+                        timeout=(15, 180),
+                    )
+                    upstream.raise_for_status()
+            else:
+                upstream = requests.get(
+                    "https://drive.usercontent.google.com/download",
+                    params={"id": fid, "export": "download"},
+                    headers={"User-Agent": DRIVE_UA},
+                    stream=True,
+                    timeout=(15, 180),
+                )
+                upstream.raise_for_status()
         except Exception as exc:  # noqa: BLE001
             log.warning("Drive: تعذر تمرير الملف %s: %s", fid, exc)
             self._send(b"unavailable", "text/plain; charset=utf-8", send_body, cache="no-store", status=502)
@@ -2909,19 +3182,15 @@ class CatalogHandler(BaseHTTPRequestHandler):
         with _DRIVE_LOCK:
             known_ext = _DRIVE_FILES.get(fid)
         ext = (known_ext or "").strip().lower()
-        inline_ok = ext == "pdf" and known_ext is not None
-        if not ext:
+        if ext in ("", "file"):
             ext = fname.rsplit(".", 1)[-1].lower() if "." in fname else ""
-        ctype = {
-            "pdf": "application/pdf",
-            "doc": "application/msword",
-            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "xls": "application/vnd.ms-excel",
-            "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-            "ppt": "application/vnd.ms-powerpoint",
-            "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "zip": "application/zip",
-        }.get(ext) or upstream.headers.get("Content-Type") or "application/octet-stream"
+        up_ct = (upstream.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ext in ("", "file") and up_ct:
+            ext = _CT_EXT.get(up_ct, "")
+        if ext and ext != "file" and not fname.lower().endswith("." + ext):
+            fname = fname + "." + ext
+        inline_ok = ext in _INLINE_EXT
+        ctype = _EXT_CT.get(ext) or (up_ct if up_ct and "octet-stream" not in up_ct else "") or "application/octet-stream"
 
         ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", fname) or "document"
         length = upstream.headers.get("Content-Length") or ""
