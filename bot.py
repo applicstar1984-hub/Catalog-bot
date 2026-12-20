@@ -3070,8 +3070,7 @@ def _svg_target_url(href, parent):
         name = parts[-1].lower()
         for f in kids.get("files") or []:
             if (f.get("title") or "").lower() == name:
-                url = f.get("url") or ""
-                return (url + ("&" if "?" in url else "?") + "raw=1") if url else None
+                return f.get("url") or None
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -3112,18 +3111,31 @@ def _svg_fit(raw):
 _SVG_WRAP = """<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8, user-scalable=yes">
-<title>%s</title>
+<title>__TITLE__</title>
 <style>
-html,body{margin:0;padding:0;background:#0b1220;height:100%%}
-object{width:100vw;height:100vh;display:block;touch-action:pinch-zoom}
+html,body{margin:0;padding:0;background:#0b1220;height:100%;overflow:hidden}
+#rot{position:fixed;background:#ffffff;transform-origin:center center}
+@media (orientation: portrait){
+  #rot{top:50%;left:50%;width:100vh;height:100vw;margin-left:-50vh;margin-top:-50vw;transform:rotate(90deg)}
+}
+@media (orientation: landscape){
+  #rot{top:0;left:0;width:100vw;height:100vh;margin:0;transform:none}
+}
+#rot svg{width:100%;height:100%;display:block}
 </style></head><body>
-<object data="%s" type="image/svg+xml"></object>
+<div id="rot">__SVG__</div>
 </body></html>"""
 
 
-def _svg_wrapper(title, raw_url):
+def _svg_wrapper(title, svg_bytes):
+    """HTML page around the drawing: fills the screen, rotates in portrait, allows zoom."""
     import html as _html
-    return (_SVG_WRAP % (_html.escape(title or "SVG"), _html.escape(raw_url, quote=True))).encode("utf-8")
+    txt = svg_bytes.decode("utf-8", "ignore")
+    if txt.lstrip().startswith("<?xml"):
+        k = txt.find("?>")
+        if k > 0:
+            txt = txt[k + 2:]
+    return _SVG_WRAP.replace("__TITLE__", _html.escape(title or "SVG")).replace("__SVG__", txt).encode("utf-8")
 
 
 def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
@@ -3288,8 +3300,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             raw = _rewrite_svg_links(raw, fid)
             raw = _svg_fit(raw)
             if "raw=1" not in (self.path or ""):
-                sep = "&" if "?" in (self.path or "") else "?"
-                body = _svg_wrapper(ascii_name, (self.path or "") + sep + "raw=1")
+                body = _svg_wrapper(ascii_name, raw)
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
