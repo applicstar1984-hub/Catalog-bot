@@ -1847,6 +1847,7 @@ def stock_rows() -> List[List[str]]:
 
 
 _DRIVE_FILES: Dict[str, str] = {}
+_FILE_PARENT: Dict[str, str] = {}
 _DRIVE_PARENT: Dict[str, str] = {}
 _DRIVE_NAME: Dict[str, str] = {}
 _FILE_META: Dict[str, Dict[str, str]] = {}
@@ -3022,6 +3023,7 @@ _MIME_EXT = {
     "image/gif": "gif",
     "image/webp": "webp",
     "video/mp4": "mp4",
+    "image/svg+xml": "svg",
 }
 _EXT_CT = {
     "pdf": "application/pdf",
@@ -3040,9 +3042,56 @@ _EXT_CT = {
     "gif": "image/gif",
     "webp": "image/webp",
     "mp4": "video/mp4",
+    "svg": "image/svg+xml",
 }
 _CT_EXT = {v.split(";")[0]: k for k, v in _EXT_CT.items()}
-_INLINE_EXT = {"pdf", "jpg", "jpeg", "png", "gif", "webp", "txt"}
+_INLINE_EXT = {"pdf", "jpg", "jpeg", "png", "gif", "webp", "txt", "svg"}
+
+
+_SVG_HREF_RE = re.compile(rb'(xlink:href|href)="([^"#][^"]*)"')
+
+
+def _svg_target_url(href, parent):
+    h = href.replace("\\", "/").strip()
+    if not h or h.startswith(("http://", "https://", "/", "data:", "mailto:", "javascript:", "#")):
+        return None
+    parts = [p for p in h.split("/") if p and p != "."]
+    if not parts:
+        return None
+    folder = parent
+    try:
+        for part in parts[:-1]:
+            kids = drive_children(folder)
+            hit = [f for f in (kids.get("folders") or []) if (f.get("name") or "").lower() == part.lower()]
+            if not hit:
+                return None
+            folder = hit[0]["id"]
+        kids = drive_children(folder)
+        name = parts[-1].lower()
+        for f in kids.get("files") or []:
+            if (f.get("title") or "").lower() == name:
+                return f.get("url")
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _rewrite_svg_links(raw, fid):
+    """Rewrite relative links inside an SVG so tapping a part works on the phone."""
+    parent = _FILE_PARENT.get(fid)
+    if not parent:
+        return raw
+    cache = {}
+    def sub(m):
+        attr = m.group(1)
+        href = m.group(2).decode("utf-8", "ignore").strip()
+        if href not in cache:
+            cache[href] = _svg_target_url(href, parent)
+        new = cache[href]
+        if not new:
+            return m.group(0)
+        return attr + b'="' + new.encode("utf-8") + b'"'
+    return _SVG_HREF_RE.sub(sub, raw)
 
 
 def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
@@ -3106,6 +3155,7 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
         for fl in files:
             if fl.get("id"):
                 _DRIVE_FILES[str(fl["id"])] = str(fl.get("ext") or "")
+                _FILE_PARENT[str(fl["id"])] = folder_id
         _DRIVE_KNOWN.add(folder_id)
         for sub in folders:
             _DRIVE_KNOWN.add(sub["id"])
@@ -3193,6 +3243,27 @@ class CatalogHandler(BaseHTTPRequestHandler):
         ctype = _EXT_CT.get(ext) or (up_ct if up_ct and "octet-stream" not in up_ct else "") or "application/octet-stream"
 
         ascii_name = re.sub(r"[^A-Za-z0-9._ -]", "_", fname) or "document"
+        if ext == "svg":
+            try:
+                raw = b"".join(c for c in upstream.iter_content(256 * 1024) if c)
+            except Exception:  # noqa: BLE001
+                raw = b""
+            finally:
+                try:
+                    upstream.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            raw = _rewrite_svg_links(raw, fid)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Content-Disposition", 'inline; filename="%s"' % ascii_name)
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            if send_body:
+                self.wfile.write(raw)
+            return
         length = upstream.headers.get("Content-Length") or ""
         try:
             self.send_response(200)
