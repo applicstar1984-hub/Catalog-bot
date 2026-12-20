@@ -3113,8 +3113,8 @@ _SVG_WRAP = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8, user-scalable=yes">
 <title>__TITLE__</title>
 <style>
-html,body{margin:0;padding:0;background:#0b1220;height:100%;overflow:hidden}
-#rot{position:fixed;background:#ffffff;transform-origin:center center;overflow:auto;-webkit-overflow-scrolling:touch}
+html,body{margin:0;padding:0;background:#ffffff;height:100%;overflow:hidden}
+#rot{position:fixed;transform-origin:center center;overflow:auto;-webkit-overflow-scrolling:touch;background:#ffffff}
 @media (orientation: portrait){
   #rot{top:50%;left:50%;width:100vh;height:100vw;margin-left:-50vh;margin-top:-50vw;transform:rotate(90deg)}
 }
@@ -3125,8 +3125,8 @@ html,body{margin:0;padding:0;background:#0b1220;height:100%;overflow:hidden}
 #zoom svg{width:100%;height:100%;display:block}
 #bar{position:fixed;right:10px;bottom:14px;display:flex;gap:8px;z-index:9}
 #bar button{width:52px;height:52px;border-radius:26px;border:0;font-size:24px;font-weight:700;
-  background:#1f6feb;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4)}
-#bar button.r{background:#3b4a5a}
+  background:#1f6feb;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+#bar button.r{background:#46586d}
 </style></head><body>
 <div id="rot"><div id="zoom">__SVG__</div></div>
 <div id="bar">
@@ -3135,11 +3135,18 @@ html,body{margin:0;padding:0;background:#0b1220;height:100%;overflow:hidden}
   <button onclick="setk(k*1.5)">+</button>
 </div>
 <script>
-var k = 1, el = document.getElementById('zoom');
+var k = 1, el = document.getElementById('zoom'), rot = document.getElementById('rot');
+function center(){
+  requestAnimationFrame(function(){
+    rot.scrollLeft = (rot.scrollWidth - rot.clientWidth) / 2;
+    rot.scrollTop  = (rot.scrollHeight - rot.clientHeight) / 2;
+  });
+}
 function setk(n){
   k = Math.min(6, Math.max(1, n));
   el.style.width = (k * 100) + '%';
   el.style.height = (k * 100) + '%';
+  center();
 }
 </script>
 </body></html>"""
