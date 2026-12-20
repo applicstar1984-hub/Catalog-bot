@@ -3131,7 +3131,7 @@ html,body{margin:0;padding:0;height:100%;background:#fff;overflow:hidden;
   <button onclick="setk(k*1.5)">+</button>
 </div>
 <script>
-var k=1,tx=0,ty=0,rot=0;
+var k=1,tx=0,ty=0,rot=0,ax=0,ay=0;
 var box=document.getElementById('box'),stage=document.getElementById('stage');
 function layout(){
   var w=window.innerWidth,h=window.innerHeight;
@@ -3150,22 +3150,55 @@ function apply(){
   box.style.transform='translate('+tx+'px,'+ty+'px)'+(rot?' rotate(90deg)':'')+' scale('+k+')';
 }
 function setk(n){
-  k=Math.min(8,Math.max(1,n));
-  if(k===1){tx=0;ty=0;}
+  var k2=Math.min(8,Math.max(1,n));
+  if(k2===k)return;
+  var f=k2/k;
+  tx=ax-f*(ax-tx); ty=ay-f*(ay-ty);
+  k=k2;
+  if(k===1){tx=0;ty=0;ax=0;ay=0;}
   apply();
 }
-var sx=0,sy=0,ox=0,oy=0,drag=false;
+var sx=0,sy=0,ox=0,oy=0,drag=false,moved=false;
 stage.addEventListener('touchstart',function(e){
-  if(e.touches.length===1){drag=true;sx=e.touches[0].clientX;sy=e.touches[0].clientY;ox=tx;oy=ty;}
+  if(e.touches.length===1){drag=true;moved=false;sx=e.touches[0].clientX;sy=e.touches[0].clientY;ox=tx;oy=ty;}
 },{passive:true});
 stage.addEventListener('touchmove',function(e){
   if(!drag||e.touches.length!==1)return;
-  tx=ox+(e.touches[0].clientX-sx);ty=oy+(e.touches[0].clientY-sy);apply();
+  var dx=e.touches[0].clientX-sx, dy=e.touches[0].clientY-sy;
+  if(!moved){
+    if(Math.abs(dx)+Math.abs(dy)<12)return;
+    moved=true; ax=0; ay=0;
+  }
+  tx=ox+dx; ty=oy+dy; apply();
 },{passive:true});
 stage.addEventListener('touchend',function(){drag=false;},{passive:true});
 window.addEventListener('resize',layout);
 window.addEventListener('orientationchange',function(){setTimeout(layout,250);});
 layout();
+</script>
+
+<script>
+(function(){
+  var last = null;
+  window.ShowHotSpot = function(evt, id){
+    try{
+      if(evt && typeof evt.clientX === 'number' && (evt.clientX || evt.clientY)){
+        ax = evt.clientX - window.innerWidth / 2;
+        ay = evt.clientY - window.innerHeight / 2;
+      }
+      var doc = (evt && evt.target && evt.target.ownerDocument) || document;
+      if(last !== null && String(last) !== String(id)){
+        var prev = doc.getElementById('hotspot.' + last);
+        if(prev) prev.setAttribute('opacity','0');
+      }
+      var el = doc.getElementById('hotspot.' + id);
+      if(el) el.setAttribute('opacity','.5');
+      last = id;
+    }catch(e){}
+  };
+  window.HideHotSpot = function(){};
+  window.ShowToolTip = function(){};
+})();
 </script>
 </body></html>"""
 
