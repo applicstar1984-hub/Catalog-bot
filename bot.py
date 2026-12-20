@@ -3114,13 +3114,7 @@ _SVG_WRAP = """<!doctype html>
 <title>__TITLE__</title>
 <style>
 html,body{margin:0;padding:0;background:#ffffff;height:100%;overflow:hidden}
-#rot{position:fixed;transform-origin:center center;overflow:auto;-webkit-overflow-scrolling:touch;background:#ffffff}
-@media (orientation: portrait){
-  #rot{top:50%;left:50%;width:100vh;height:100vw;margin-left:-50vh;margin-top:-50vw;transform:rotate(90deg)}
-}
-@media (orientation: landscape){
-  #rot{top:0;left:0;width:100vw;height:100vh;margin:0;transform:none}
-}
+#rot{position:fixed;left:0;top:0;transform-origin:top left;overflow:auto;-webkit-overflow-scrolling:touch;background:#ffffff}
 #zoom{width:100%;height:100%;display:block}
 #zoom svg{width:100%;height:100%;display:block}
 #bar{position:fixed;right:10px;bottom:14px;display:flex;gap:8px;z-index:9}
@@ -3136,6 +3130,19 @@ html,body{margin:0;padding:0;background:#ffffff;height:100%;overflow:hidden}
 </div>
 <script>
 var k = 1, el = document.getElementById('zoom'), rot = document.getElementById('rot');
+function layout(){
+  var w = window.innerWidth, h = window.innerHeight;
+  if (h > w) {
+    rot.style.width = h + 'px';
+    rot.style.height = w + 'px';
+    rot.style.transform = 'rotate(90deg) translateY(-100%)';
+  } else {
+    rot.style.width = w + 'px';
+    rot.style.height = h + 'px';
+    rot.style.transform = 'none';
+  }
+  center();
+}
 function center(){
   requestAnimationFrame(function(){
     rot.scrollLeft = (rot.scrollWidth - rot.clientWidth) / 2;
@@ -3148,6 +3155,9 @@ function setk(n){
   el.style.height = (k * 100) + '%';
   center();
 }
+window.addEventListener('resize', layout);
+window.addEventListener('orientationchange', function(){ setTimeout(layout, 250); });
+layout();
 </script>
 </body></html>"""
 
