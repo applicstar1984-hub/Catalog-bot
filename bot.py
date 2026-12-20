@@ -3070,7 +3070,8 @@ def _svg_target_url(href, parent):
         name = parts[-1].lower()
         for f in kids.get("files") or []:
             if (f.get("title") or "").lower() == name:
-                return f.get("url")
+                url = f.get("url") or ""
+                return (url + ("&" if "?" in url else "?") + "raw=1") if url else None
     except Exception:  # noqa: BLE001
         return None
     return None
@@ -3106,6 +3107,23 @@ def _svg_fit(raw):
     head2 = re.sub(rb'\swidth="[^"]*"', b' width="100%"', head, count=1)
     head2 = re.sub(rb'\sheight="[^"]*"', b' height="100%"', head2, count=1)
     return raw[:i] + head2 + raw[j:]
+
+
+_SVG_WRAP = """<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8, user-scalable=yes">
+<title>%s</title>
+<style>
+html,body{margin:0;padding:0;background:#0b1220;height:100%%}
+object{width:100vw;height:100vh;display:block;touch-action:pinch-zoom}
+</style></head><body>
+<object data="%s" type="image/svg+xml"></object>
+</body></html>"""
+
+
+def _svg_wrapper(title, raw_url):
+    import html as _html
+    return (_SVG_WRAP % (_html.escape(title or "SVG"), _html.escape(raw_url, quote=True))).encode("utf-8")
 
 
 def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
@@ -3269,6 +3287,17 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     pass
             raw = _rewrite_svg_links(raw, fid)
             raw = _svg_fit(raw)
+            if "raw=1" not in (self.path or ""):
+                sep = "&" if "?" in (self.path or "") else "?"
+                body = _svg_wrapper(ascii_name, (self.path or "") + sep + "raw=1")
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                if send_body:
+                    self.wfile.write(body)
+                return
             self.send_response(200)
             self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
