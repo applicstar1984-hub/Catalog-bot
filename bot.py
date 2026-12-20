@@ -3094,6 +3094,20 @@ def _rewrite_svg_links(raw, fid):
     return _SVG_HREF_RE.sub(sub, raw)
 
 
+def _svg_fit(raw):
+    """Make the drawing fill the phone screen (100%) instead of its fixed mm size."""
+    i = raw.find(b"<svg")
+    if i < 0:
+        return raw
+    j = raw.find(b">", i)
+    if j < 0:
+        return raw
+    head = raw[i:j]
+    head2 = re.sub(rb'\swidth="[^"]*"', b' width="100%"', head, count=1)
+    head2 = re.sub(rb'\sheight="[^"]*"', b' height="100%"', head2, count=1)
+    return raw[:i] + head2 + raw[j:]
+
+
 def _drive_file_ref(item: Dict[str, str]) -> Tuple[str, str]:
     mime = item.get("mime") or ""
     fid = item.get("id") or ""
@@ -3254,6 +3268,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001
                     pass
             raw = _rewrite_svg_links(raw, fid)
+            raw = _svg_fit(raw)
             self.send_response(200)
             self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
