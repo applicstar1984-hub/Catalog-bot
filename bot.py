@@ -3110,53 +3110,61 @@ def _svg_fit(raw):
 
 _SVG_WRAP = """<!doctype html>
 <html lang="fr"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=8, user-scalable=yes">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>__TITLE__</title>
 <style>
-html,body{margin:0;padding:0;background:#ffffff;height:100%;overflow:hidden}
-#rot{position:fixed;left:0;top:0;transform-origin:top left;overflow:auto;-webkit-overflow-scrolling:touch;background:#ffffff}
-#zoom{width:100%;height:100%;display:block}
-#zoom svg{width:100%;height:100%;display:block}
+html,body{margin:0;padding:0;height:100%;background:#fff;overflow:hidden;
+  -webkit-user-select:none;user-select:none;touch-action:none}
+#stage{position:fixed;left:0;top:0;right:0;bottom:0;overflow:hidden;background:#fff;
+  display:flex;align-items:center;justify-content:center;touch-action:none}
+#box{flex:0 0 auto;background:#fff;transform-origin:50% 50%;will-change:transform}
+#box svg{display:block;width:100%;height:100%}
 #bar{position:fixed;right:10px;bottom:14px;display:flex;gap:8px;z-index:9}
 #bar button{width:52px;height:52px;border-radius:26px;border:0;font-size:24px;font-weight:700;
   background:#1f6feb;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.35)}
 #bar button.r{background:#46586d}
 </style></head><body>
-<div id="rot"><div id="zoom">__SVG__</div></div>
+<div id="stage"><div id="box">__SVG__</div></div>
 <div id="bar">
   <button class="r" onclick="setk(1)">1</button>
   <button onclick="setk(k/1.5)">&minus;</button>
   <button onclick="setk(k*1.5)">+</button>
 </div>
 <script>
-var k = 1, el = document.getElementById('zoom'), rot = document.getElementById('rot');
+var k=1,tx=0,ty=0,rot=0;
+var box=document.getElementById('box'),stage=document.getElementById('stage');
 function layout(){
-  var w = window.innerWidth, h = window.innerHeight;
-  if (h > w) {
-    rot.style.width = h + 'px';
-    rot.style.height = w + 'px';
-    rot.style.transform = 'rotate(90deg) translateY(-100%)';
-  } else {
-    rot.style.width = w + 'px';
-    rot.style.height = h + 'px';
-    rot.style.transform = 'none';
-  }
-  center();
+  var w=window.innerWidth,h=window.innerHeight;
+  if(h>w){rot=1;box.style.width=h+'px';box.style.height=w+'px';}
+  else   {rot=0;box.style.width=w+'px';box.style.height=h+'px';}
+  apply();
 }
-function center(){
-  requestAnimationFrame(function(){
-    rot.scrollLeft = (rot.scrollWidth - rot.clientWidth) / 2;
-    rot.scrollTop  = (rot.scrollHeight - rot.clientHeight) / 2;
-  });
+function clamp(){
+  var w=window.innerWidth,h=window.innerHeight;
+  var mx=w*(k-1)/2,my=h*(k-1)/2;
+  if(tx>mx)tx=mx; if(tx<-mx)tx=-mx;
+  if(ty>my)ty=my; if(ty<-my)ty=-my;
+}
+function apply(){
+  clamp();
+  box.style.transform='translate('+tx+'px,'+ty+'px)'+(rot?' rotate(90deg)':'')+' scale('+k+')';
 }
 function setk(n){
-  k = Math.min(6, Math.max(1, n));
-  el.style.width = (k * 100) + '%';
-  el.style.height = (k * 100) + '%';
-  center();
+  k=Math.min(8,Math.max(1,n));
+  if(k===1){tx=0;ty=0;}
+  apply();
 }
-window.addEventListener('resize', layout);
-window.addEventListener('orientationchange', function(){ setTimeout(layout, 250); });
+var sx=0,sy=0,ox=0,oy=0,drag=false;
+stage.addEventListener('touchstart',function(e){
+  if(e.touches.length===1){drag=true;sx=e.touches[0].clientX;sy=e.touches[0].clientY;ox=tx;oy=ty;}
+},{passive:true});
+stage.addEventListener('touchmove',function(e){
+  if(!drag||e.touches.length!==1)return;
+  tx=ox+(e.touches[0].clientX-sx);ty=oy+(e.touches[0].clientY-sy);apply();
+},{passive:true});
+stage.addEventListener('touchend',function(){drag=false;},{passive:true});
+window.addEventListener('resize',layout);
+window.addEventListener('orientationchange',function(){setTimeout(layout,250);});
 layout();
 </script>
 </body></html>"""
