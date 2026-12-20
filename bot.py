@@ -3114,21 +3114,39 @@ _SVG_WRAP = """<!doctype html>
 <title>__TITLE__</title>
 <style>
 html,body{margin:0;padding:0;background:#0b1220;height:100%;overflow:hidden}
-#rot{position:fixed;background:#ffffff;transform-origin:center center}
+#rot{position:fixed;background:#ffffff;transform-origin:center center;overflow:auto;-webkit-overflow-scrolling:touch}
 @media (orientation: portrait){
   #rot{top:50%;left:50%;width:100vh;height:100vw;margin-left:-50vh;margin-top:-50vw;transform:rotate(90deg)}
 }
 @media (orientation: landscape){
   #rot{top:0;left:0;width:100vw;height:100vh;margin:0;transform:none}
 }
-#rot svg{width:100%;height:100%;display:block}
+#zoom{width:100%;height:100%;display:block}
+#zoom svg{width:100%;height:100%;display:block}
+#bar{position:fixed;right:10px;bottom:14px;display:flex;gap:8px;z-index:9}
+#bar button{width:52px;height:52px;border-radius:26px;border:0;font-size:24px;font-weight:700;
+  background:#1f6feb;color:#fff;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+#bar button.r{background:#3b4a5a}
 </style></head><body>
-<div id="rot">__SVG__</div>
+<div id="rot"><div id="zoom">__SVG__</div></div>
+<div id="bar">
+  <button class="r" onclick="setk(1)">1</button>
+  <button onclick="setk(k/1.5)">&minus;</button>
+  <button onclick="setk(k*1.5)">+</button>
+</div>
+<script>
+var k = 1, el = document.getElementById('zoom');
+function setk(n){
+  k = Math.min(6, Math.max(1, n));
+  el.style.width = (k * 100) + '%';
+  el.style.height = (k * 100) + '%';
+}
+</script>
 </body></html>"""
 
 
 def _svg_wrapper(title, svg_bytes):
-    """HTML page around the drawing: fills the screen, rotates in portrait, allows zoom."""
+    """HTML page around the drawing: fills the screen, rotates in portrait, has zoom buttons."""
     import html as _html
     txt = svg_bytes.decode("utf-8", "ignore")
     if txt.lstrip().startswith("<?xml"):
