@@ -2687,7 +2687,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
       + '<span class="fico" style="background:#0ea5e922;color:#0ea5e9">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
       + '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/><path d="M9 11h4M11 9v4"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a</b>'
+      + '<span style="flex:1 1 auto"><b>Recherche IA dans les catalogues</b>'
       + '<small>\u0628\u062d\u062b \u0641\u064a \u0646\u0635 \u062c\u0645\u064a\u0639 \u0627\u0644\u0645\u0644\u0641\u0627\u062a \u2014 \u0645\u0631\u0627\u062c\u0639\u060c \u0622\u0644\u0627\u062a\u060c \u0625\u062c\u0631\u0627\u0621\u0627\u062a</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
