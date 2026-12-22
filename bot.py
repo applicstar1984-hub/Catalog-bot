@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
+#      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
 بوت كتالوج الآلات على تلغرام - الواجهة الجديدة (Préparation).
 
@@ -17,12 +19,14 @@
 import asyncio
 import base64
 import csv
+import gzip
 import hashlib
 import html
 import io
 import json
 import logging
 import logging.handlers
+import math
 import os
 import re
 import shutil
@@ -33,6 +37,8 @@ import time
 import unicodedata
 import warnings
 import zlib
+from array import array
+from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -2121,6 +2127,42 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   .ext{background:#1e2a3b; color:#c2ceda}
   .folder{background:#132230}
 }
+/* ---- بحث في الكتالوجات ---- */
+#q::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
+#searchWrap.rtl svg{left:auto;right:13px}
+#searchWrap.rtl #q{padding:0 40px 0 40px}
+#searchWrap.rtl #clear{right:auto;left:6px}
+.srowhead b,.ssnip,.spath{unicode-bidi:plaintext;text-align:start}
+.srch{direction:rtl}
+.srchhint{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 15px;margin-bottom:12px;font-size:13.5px;color:var(--muted);line-height:1.6}
+.srchhint b{color:var(--ink);font-size:14.5px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.chipbtn{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:7px 13px;font-size:12.5px;font-family:inherit;cursor:pointer}
+.chipbtn:active{background:var(--accent-soft)}
+.aiwrap{margin-bottom:12px}
+.aibtn{display:flex;align-items:center;gap:9px;width:100%;border:1px solid #7c3aed33;background:#7c3aed14;color:#6d28d9;border-radius:13px;padding:12px 14px;font-size:14px;font-weight:700;font-family:inherit;cursor:pointer}
+.aibtn[disabled]{opacity:.6}
+.aibtn .sp{margin-inline-start:auto;font-size:12px;font-weight:600;color:#7c3aed}
+.aibox{background:var(--card);border:1px solid #7c3aed33;border-radius:14px;padding:14px 15px;margin-bottom:12px}
+.aibox h3{margin:0 0 8px;font-size:13px;color:#6d28d9;display:flex;align-items:center;gap:7px}
+.aibox .ans{font-size:14.5px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
+.aibox .srcs{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);font-size:12.5px;color:var(--muted)}
+.aibox .srcs a{display:block;color:var(--accent);text-decoration:none;padding:4px 0;word-break:break-word}
+.sres{display:flex;flex-direction:column;gap:9px}
+.srow{display:block;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:12px 13px;text-decoration:none;color:var(--ink)}
+.srow:active{background:#eef4f8}
+.srowhead{display:flex;align-items:center;gap:8px}
+.srowhead b{flex:1 1 auto;font-size:14px;font-weight:700;line-height:1.35;word-break:break-word}
+.pgchip{flex:0 0 auto;font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 9px;background:#0e749022;color:#0e7490;white-space:nowrap}
+.spath{font-size:11.5px;color:var(--muted);margin-top:4px;word-break:break-word}
+.ssnip{font-size:13px;line-height:1.6;margin-top:7px;color:#334155;word-break:break-word}
+.ssnip mark{background:#fde68a;color:#111827;border-radius:3px;padding:0 2px}
+@media (prefers-color-scheme:dark){
+  .ssnip{color:#c7d3e1}
+  .ssnip mark{background:#a16207;color:#fff7ed}
+  .aibtn{background:#7c3aed22;color:#c4b5fd}
+  .aibox h3{color:#c4b5fd}
+}
 </style>
 </head>
 <body>
@@ -2207,6 +2249,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (mode === "stock"){ renderStock(); return; }
     if (mode === "apps"){ renderApps(); return; }
     if (mode === "seal"){ renderSeal(); return; }
+    if (mode === "search"){ paintSearch(); return; }
     var node = cache[currentId()];
     if (!node) return;
     var q = norm(qEl.value.trim());
@@ -2218,7 +2261,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 
     var big = stack.length === 0;
     foldersEl.className = big ? "grid one" : "grid";
-    var fh = big && !q ? stockCardHtml() + appCardHtml() + sealCardHtml() : "";
+    var fh = big && !q ? stockCardHtml() + appCardHtml() + sealCardHtml() + (SEARCH_READY ? searchCardHtml() : "") : "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
       fh += '<button class="cat fcard' + (big ? " big" : "") + '" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
@@ -2636,6 +2679,216 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     }
   }
 
+  var SEARCH_READY = __SEARCHREADY__;
+  var srch = {q: "", data: null, seq: 0, ai: null, aiBusy: false, aiErr: ""};
+
+  function searchCardHtml(){
+    return '<button class="stockcard" type="button" id="openSearch">'
+      + '<span class="fico" style="background:#0ea5e922;color:#0ea5e9">'
+      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+      + '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/><path d="M9 11h4M11 9v4"/></svg></span>'
+      + '<span style="flex:1 1 auto"><b>\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a</b>'
+      + '<small>\u0628\u062d\u062b \u0641\u064a \u0646\u0635 \u062c\u0645\u064a\u0639 \u0627\u0644\u0645\u0644\u0641\u0627\u062a \u2014 \u0645\u0631\u0627\u062c\u0639\u060c \u0622\u0644\u0627\u062a\u060c \u0625\u062c\u0631\u0627\u0621\u0627\u062a</small></span>'
+      + '<span class="fchev">\u203a</span></button>';
+  }
+
+  function openSearch(){
+    mode = "search";
+    backEl.classList.add("on");
+    qEl.value = ""; clearEl.classList.remove("on");
+    qEl.placeholder = "\u0643\u0644\u0645\u0629\u060c \u0645\u0631\u062c\u0639 \u0642\u0637\u0639\u0629\u060c \u0648\u0644\u0627 \u0633\u0624\u0627\u0644\u2026";
+    qEl.setAttribute("dir", "rtl");
+    qEl.style.textAlign = "right";
+    searchWrap.classList.add("rtl");
+    foldersEl.hidden = true; foldersEl.innerHTML = "";
+    filesTitle.hidden = true;
+    srch = {q: "", data: null, seq: srch.seq + 1, ai: null, aiBusy: false, aiErr: ""};
+    try { history.pushState({s: 1}, "", "#recherche"); } catch (e) {}
+    setTimeout(function(){ try { qEl.focus(); } catch (e) {} }, 80);
+    renderSearch();
+  }
+
+  function closeSearch(){
+    mode = "browse";
+    qEl.value = ""; clearEl.classList.remove("on");
+    qEl.placeholder = "Rechercher\u2026";
+    qEl.removeAttribute("dir");
+    qEl.style.textAlign = "";
+    searchWrap.classList.remove("rtl");
+    srch = {q: "", data: null, seq: srch.seq + 1, ai: null, aiBusy: false, aiErr: ""};
+    filesTitle.hidden = true;
+    foldersEl.hidden = false;
+    render();
+  }
+
+  window.__srchPick = function(text){
+    qEl.value = text;
+    clearEl.classList.add("on");
+    renderSearch();
+    try { qEl.focus(); } catch (e) {}
+  };
+
+  window.__askAI = function(){
+    var q = (qEl.value || "").trim();
+    if (!q || srch.aiBusy) return;
+    srch.aiBusy = true; srch.aiErr = ""; srch.ai = null;
+    paintSearch();
+    fetch("/api/ask?q=" + encodeURIComponent(q), {cache: "no-store"})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        srch.aiBusy = false;
+        if (j && j.ok){ srch.ai = j; } else { srch.aiErr = (j && j.error) || "failed"; }
+        paintSearch();
+      })
+      .catch(function(){ srch.aiBusy = false; srch.aiErr = "network"; paintSearch(); });
+  };
+
+  var SPARK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto"><path d="M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9z"/><path d="M18.2 15.2l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"/></svg>';
+
+  var STOPW = {de:1, la:1, le:1, les:1, des:1, du:1, et:1, un:1, une:1, en:1, au:1, aux:1, sur:1, pour:1,
+               the:1, of:1, and:1, in:1, to:1, a:1, an:1, is:1, for:1, with:1, on:1, at:1, be:1};
+
+  function wordChar(ch){ return !!ch && /[0-9a-z\u0600-\u06ff]/.test(ch); }
+
+  function highlight(text, query){
+    var raw = String(text == null ? "" : text);
+    var terms = norm(query).split(/\s+/).filter(function(t){ return t.length >= 2 && !STOPW[t]; });
+    if (!terms.length) return esc(raw);
+    var nt = norm(raw);
+    if (nt.length !== raw.length) return esc(raw);
+    var spans = [], i, p, pos, len;
+    for (i = 0; i < terms.length && spans.length < 30; i++){
+      pos = 0; len = terms[i].length;
+      while (true){
+        p = nt.indexOf(terms[i], pos);
+        if (p < 0) break;
+        if (!wordChar(nt.charAt(p - 1)) && !wordChar(nt.charAt(p + len))){
+          spans.push([p, p + len]);
+          if (spans.length >= 30) break;
+        }
+        pos = p + len;
+      }
+    }
+    if (!spans.length) return esc(raw);
+    spans.sort(function(a, b){ return a[0] - b[0]; });
+    var out = "", cursor = 0;
+    for (i = 0; i < spans.length; i++){
+      if (spans[i][0] < cursor) continue;
+      out += esc(raw.slice(cursor, spans[i][0])) + "<mark>" + esc(raw.slice(spans[i][0], spans[i][1])) + "</mark>";
+      cursor = spans[i][1];
+    }
+    out += esc(raw.slice(cursor));
+    return out;
+  }
+
+  function searchHintHtml(){
+    return '<div class="srchhint"><b>\u0628\u062d\u062b \u0641\u064a \u0643\u0644 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a</b><br>'
+      + '\u0643\u062a\u0628 \u0645\u0631\u062c\u0639 \u0642\u0637\u0639\u0629 (PNOZ X2.1\u060c 870340046)\u060c \u0648\u0644\u0627 \u0627\u0633\u0645 \u0622\u0644\u0629 (Zeta 633)\u060c \u0648\u0644\u0627 \u0643\u0644\u0645\u0629 \u0645\u0646 \u0627\u0644\u0625\u062c\u0631\u0627\u0621 (hauteur de sertissage). '
+      + '\u0627\u0644\u0628\u062d\u062b \u0643\u064a\u0644\u0642\u0649 \u062d\u062a\u0649 \u0625\u0644\u0627 \u0643\u062a\u0628\u062a\u064a \u0628\u0644\u0627 \u062d\u0631\u0643\u0627\u062a \u0648\u0644\u0627 \u0628\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u062d\u0631\u0641.'
+      + '<div class="chips">'
+      + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'hauteur de sertissage\')">hauteur de sertissage</button>'
+      + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'courroie\')">courroie</button>'
+      + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'Zeta 633\')">Zeta 633</button>'
+      + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'PNOZ X2.1\')">PNOZ X2.1</button>'
+      + '</div></div>';
+  }
+
+  function aiPanelHtml(){
+    var q = (qEl.value || "").trim();
+    if (!q || !srch.data || !srch.data.ai) return "";
+    if (srch.aiBusy){
+      return '<div class="aibox"><h3>' + SPARK + ' \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</h3>'
+        + '<div class="ans">\u062c\u0627\u0631\u064a \u0627\u0644\u0643\u062a\u0627\u0628\u0629\u2026</div></div>';
+    }
+    if (srch.ai){
+      var srcs = "", i, s;
+      for (i = 0; i < srch.ai.sources.length; i++){
+        s = srch.ai.sources[i];
+        srcs += '<a dir="auto" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + '] ' + esc(s.title) + ' \u00b7 \u0635\u0641\u062d\u0629 ' + esc(s.page) + '</a>';
+      }
+      return '<div class="aibox"><h3>' + SPARK + ' \u0627\u0644\u062c\u0648\u0627\u0628</h3>'
+        + '<div class="ans" dir="auto">' + esc(srch.ai.answer) + '</div>'
+        + (srcs ? '<div class="srcs">\u0627\u0644\u0645\u0635\u0627\u062f\u0631:' + srcs + '</div>' : '')
+        + '</div>';
+    }
+    if (srch.aiErr){
+      var msg = srch.aiErr === "no_hits"
+        ? "\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0645\u0642\u0627\u0637\u0639 \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0644\u0647\u0627\u062f \u0627\u0644\u0633\u0624\u0627\u0644."
+        : "\u062a\u0639\u0630\u0631 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a. \u0627\u0644\u0646\u062a\u0627\u0626\u062c \u062a\u062d\u062a \u0628\u0627\u0642\u064a\u0629 \u0643\u0645\u0627 \u0647\u064a.";
+      return '<div class="aibox"><h3>' + SPARK + ' \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</h3><div class="ans">' + msg + '</div></div>';
+    }
+    return '<div class="aiwrap"><button class="aibtn" type="button" onclick="window.__askAI()">'
+      + '<span style="display:flex;align-items:center;gap:8px">' + SPARK + '\u0627\u0633\u0623\u0644 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</span>'
+      + '<span class="sp">\u062c\u0648\u0627\u0628 \u0645\u0646 \u0647\u0627\u062f \u0627\u0644\u0646\u062a\u0627\u0626\u062c</span></button></div>';
+  }
+
+  function paintSearch(){
+    var raw = (qEl.value || "").trim();
+    titleEl.textContent = "\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a";
+    titleEl.hidden = false;
+    crumbEl.hidden = true;
+    if (!raw){ filesEl.innerHTML = searchHintHtml(); subEl.textContent = ""; return; }
+    if (!srch.data || srch.data.q !== raw){
+      filesEl.innerHTML = '<div class="load">\u062c\u0627\u0631\u064a \u0627\u0644\u0628\u062d\u062b\u2026</div>';
+      subEl.textContent = "";
+      return;
+    }
+    var d = srch.data, i, r;
+    if (!d.ready){
+      filesEl.innerHTML = '<div class="empty">\u0641\u0647\u0631\u0633 \u0627\u0644\u0628\u062d\u062b \u063a\u064a\u0631 \u0645\u062a\u0648\u0641\u0631 \u0639\u0644\u0649 \u0627\u0644\u062e\u0627\u062f\u0645 \u062d\u0627\u0644\u064a\u0627.</div>';
+      subEl.textContent = "";
+      return;
+    }
+    var html = '<div class="srch">' + aiPanelHtml();
+    if (!d.results.length){
+      html += '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0648\u0627\u0644\u0648 \u0641\u064a \u0646\u0635 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0639\u0644\u0649: \u00ab ' + esc(raw) + ' \u00bb</div>';
+    } else {
+      html += '<div class="sres">';
+      for (i = 0; i < d.results.length; i++){
+        r = d.results[i];
+        html += '<a class="srow" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">'
+          + '<div class="srowhead"><b dir="auto">' + esc(r.title) + '</b><span class="pgchip">\u0635\u0641\u062d\u0629 ' + esc(r.page) + '</span></div>'
+          + (r.path ? '<div class="spath" dir="auto">' + esc(r.path) + '</div>' : '')
+          + '<div class="ssnip" dir="auto">' + highlight(r.snippet, raw) + '</div>'
+          + '</a>';
+      }
+      html += '</div>';
+    }
+    html += '</div>';
+    filesEl.innerHTML = html;
+    subEl.textContent = d.results.length ? (d.count + " \u0646\u062a\u064a\u062c\u0629") : "";
+  }
+
+  function renderSearch(){
+    var raw = (qEl.value || "").trim();
+    if (!raw){ srch.data = null; srch.ai = null; srch.aiErr = ""; paintSearch(); return; }
+    if (srch.data && srch.data.q === raw){ paintSearch(); return; }
+    if (raw.length < 2){ paintSearch(); return; }
+    var seq = ++srch.seq;
+    srch.ai = null; srch.aiErr = "";
+    filesEl.innerHTML = '<div class="load">\u062c\u0627\u0631\u064a \u0627\u0644\u0628\u062d\u062b\u2026</div>';
+    fetch("/api/search?q=" + encodeURIComponent(raw) + "&limit=30", {cache: "no-store"})
+      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(j){ if (seq !== srch.seq) return; srch.data = j; paintSearch(); })
+      .catch(function(){
+        if (seq !== srch.seq) return;
+        filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u0627\u0644\u0628\u062d\u062b. \u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0648\u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.</div>';
+      });
+  }
+
+  function __searchBoot(){
+    var h = "";
+    try { h = String(location.hash || ""); } catch (e) { h = ""; }
+    if (h.indexOf("#recherche") !== 0) return;
+    var m = h.match(/[?&]q=([^&]*)/);
+    openSearch();
+    if (m){
+      var q = "";
+      try { q = decodeURIComponent(m[1].replace(/\+/g, " ")); } catch (e) { q = m[1]; }
+      qEl.value = q; clearEl.classList.add("on"); renderSearch();
+    }
+  }
+
   function load(id, cb){
     if (cache[id]){ render(); if (cb) cb(); return; }
     foldersEl.innerHTML = "";
@@ -2654,6 +2907,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (ev.target.closest("#openStock")){ openStock(); return; }
     if (ev.target.closest("#openApps")){ openApps(); return; }
     if (ev.target.closest("#openSeal")){ openSeal(); return; }
+    if (ev.target.closest("#openSearch")){ openSearch(); return; }
     var btn = ev.target.closest("[data-id]");
     if (!btn) return;
     stack.push({id: btn.dataset.id, name: btn.dataset.name});
@@ -2665,6 +2919,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 
   window.addEventListener("popstate", function(){
     if (mode === "stock"){ closeStock(); return; }
+    if (mode === "search"){ closeSearch(); return; }
     if (!stack.length) return;
     stack.pop();
     qEl.value = ""; clearEl.classList.remove("on");
@@ -2676,6 +2931,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (mode === "stock"){ closeStock(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (mode === "apps"){ closeApps(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (mode === "seal"){ closeSeal(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
+    if (mode === "search"){ closeSearch(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (!stack.length) return;
     stack.pop();
     qEl.value = ""; clearEl.classList.remove("on");
@@ -2688,13 +2944,14 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   qEl.addEventListener("input", function(){
     clearEl.classList.toggle("on", qEl.value.length > 0);
     if (t) clearTimeout(t);
-    t = setTimeout(function(){ if (mode === "stock") renderStock(); else if (mode === "apps") renderApps(); else if (mode === "seal") renderSeal(); else render(); }, 120);
+    t = setTimeout(function(){ if (mode === "stock") renderStock(); else if (mode === "apps") renderApps(); else if (mode === "seal") renderSeal(); else if (mode === "search") renderSearch(); else render(); }, 120);
   });
   clearEl.addEventListener("click", function(){
-    qEl.value = ""; clearEl.classList.remove("on"); if (mode === "stock") renderStock(); else if (mode === "apps") renderApps(); else if (mode === "seal") renderSeal(); else render(); qEl.focus();
+    qEl.value = ""; clearEl.classList.remove("on"); if (mode === "stock") renderStock(); else if (mode === "apps") renderApps(); else if (mode === "seal") renderSeal(); else if (mode === "search") renderSearch(); else render(); qEl.focus();
   });
 
   load("");
+  if (SEARCH_READY) __searchBoot();
   if ("serviceWorker" in navigator){
     window.addEventListener("load", function(){
       navigator.serviceWorker.register("/sw.js").catch(function(){});
@@ -2714,7 +2971,12 @@ def page_html() -> bytes:
         "Catalogue interne · mis à jour automatiquement. "
         "Pour l'installer : Chrome ⋮ → « Ajouter à l'écran d'accueil »."
     )
-    return CATALOG_HTML.replace("__NAME__", name).replace("__FOOT__", foot).encode("utf-8")
+    return (
+        CATALOG_HTML.replace("__NAME__", name)
+        .replace("__FOOT__", foot)
+        .replace("__SEARCHREADY__", "true" if search_available() else "false")
+        .encode("utf-8")
+    )
 
 
 def manifest_json() -> str:
@@ -2928,6 +3190,68 @@ def _sa_list(folder_id: str) -> List[Dict[str, str]]:
         if not page:
             break
     return out
+
+
+_CATALOGUE_OK: Dict[str, bool] = {}
+
+
+def _sa_parents(fid: str) -> Optional[List[str]]:
+    """آباء الملف عبر Drive API. None يعني خطأ (ما نعرفوش)، [] يعني ما كاينش آباء."""
+    for attempt in (0, 1):
+        try:
+            resp = requests.get(
+                "https://www.googleapis.com/drive/v3/files/" + fid,
+                params={"fields": "id,parents", "supportsAllDrives": "true"},
+                headers={"Authorization": "Bearer " + _sa_token(force=bool(attempt))},
+                timeout=20,
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        if resp.status_code == 401 and not attempt:
+            continue
+        if resp.status_code != 200:
+            return None
+        try:
+            return [str(p) for p in (resp.json().get("parents") or [])]
+        except Exception:  # noqa: BLE001
+            return None
+    return None
+
+
+def _in_catalogue(fid: str) -> bool:
+    """واش الملف داخل مجلد الكتالوج؟ إلا ما قدرناش نتأكدو، كنسمحو (الصلاحية ديال الـ SA هي الحد)."""
+    if fid == DRIVE_ROOT_ID:
+        return True
+    with _DRIVE_LOCK:
+        cached = _CATALOGUE_OK.get(fid)
+    if cached is not None:
+        return cached
+    cur = fid
+    seen = set()
+    verdict: Optional[bool] = None
+    for _ in range(12):
+        with _DRIVE_LOCK:
+            known_parent = _FILE_PARENT.get(cur)
+        parents = [known_parent] if known_parent else _sa_parents(cur)
+        if parents is None:
+            verdict = None
+            break
+        if not parents:
+            verdict = False
+            break
+        if DRIVE_ROOT_ID in parents:
+            verdict = True
+            break
+        cur = parents[0]
+        if cur in seen:
+            verdict = None
+            break
+        seen.add(cur)
+    if verdict is None:
+        return True
+    with _DRIVE_LOCK:
+        _CATALOGUE_OK[fid] = verdict
+    return verdict
 
 
 def _sa_download(fid: str, ext: str):
@@ -3282,6 +3606,475 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
     return data
 
 
+
+
+# ====================================================================
+# محرك البحث في نص الكتالوجات (مضمّن: لا حزم إضافية ولا خدمات خارجية)
+# ====================================================================
+_TOK_RE = re.compile(r"[0-9a-z\u0600-\u06ff]+")
+_LAT = str.maketrans({
+    "à":"a","â":"a","ä":"a","á":"a","ã":"a","å":"a","ā":"a","ă":"a","ą":"a",
+    "é":"e","è":"e","ê":"e","ë":"e","ē":"e","ę":"e","ě":"e",
+    "í":"i","ì":"i","î":"i","ï":"i","ī":"i","į":"i",
+    "ó":"o","ò":"o","ô":"o","ö":"o","õ":"o","ō":"o","ő":"o","ø":"o",
+    "ú":"u","ù":"u","û":"u","ü":"u","ū":"u","ů":"u","ű":"u","ų":"u",
+    "ç":"c","ć":"c","č":"c","ñ":"n","ń":"n","ň":"n","ÿ":"y","ý":"y",
+    "œ":"oe","æ":"ae","ß":"ss","ş":"s","š":"s","ğ":"g","ž":"z","ł":"l","đ":"d",
+})
+_AR_MAP = str.maketrans({"أ":"ا","إ":"ا","آ":"ا","ٱ":"ا","ى":"ي","ة":"ه","ؤ":"و","ئ":"ي","ک":"ك","ی":"ي"})
+_AR_DROP = re.compile(r"[\u0610-\u061a\u064b-\u0652\u0670\u06d6-\u06ed\u0640]")
+
+
+_AR_FORMS = re.compile(r"[\uFB50-\uFDFF\uFE70-\uFEFF]")
+
+
+def fix_arabic_forms(text: str) -> str:
+    """يحوّل أشكال العرض العربية (ﺳﻴﺮ) إلى حروف عادية (سير) مع الحفاظ على بقية النص."""
+    if not text or not _AR_FORMS.search(text):
+        return text
+    return _AR_FORMS.sub(lambda m: unicodedata.normalize("NFKC", m.group(0)), text)
+
+
+def srch_norm(text: str) -> str:
+    """تطبيع للبحث: حروف صغيرة، بلا حركات ولا همزات ولا فروق بين أشكال الحروف العربية."""
+    s = (text or "").lower()
+    if not s:
+        return ""
+    s = unicodedata.normalize("NFKC", s)          # يجمع أشكال العرض العربية ﺳﻴﺮ -> سير
+    s = s.translate(_LAT)
+    if any("\u0600" <= ch <= "\u06ff" for ch in s):
+        s = _AR_DROP.sub("", s).translate(_AR_MAP)
+    return s
+
+
+def srch_tokens(text: str) -> List[str]:
+    return _TOK_RE.findall(srch_norm(text))
+
+
+def _edit1(a: str, b: str) -> bool:
+    """مسافة تحرير واحدة على الأكثر (إبدال/حذف/إضافة حرف)."""
+    if a == b:
+        return True
+    la, lb = len(a), len(b)
+    if abs(la - lb) > 1:
+        return False
+    if la == lb:
+        diff = 0
+        for x, y in zip(a, b):
+            if x != y:
+                diff += 1
+                if diff > 1:
+                    return False
+        return True
+    if la > lb:
+        a, b, la, lb = b, a, lb, la
+    i = 0
+    while i < la and a[i] == b[i]:
+        i += 1
+    return a[i:] == b[i + 1:]
+
+
+class CatalogSearch:
+    """فهرس صفحات: نص الصفحة + مقلوب (كلمة -> أرقام الصفحات)."""
+
+    def __init__(self, files: List[Dict[str, Any]], pages: List[List[Any]]):
+        self.files = files
+        self.pages = pages
+        self.inv: Dict[str, array] = {}
+        self.ready = False
+
+    # ---- بناء ----
+    @classmethod
+    def load(cls, path: str) -> "CatalogSearch":
+        with gzip.open(path, "rb") as fh:
+            data = json.loads(fh.read().decode("utf-8"))
+        if int(data.get("v") or 0) != 1:
+            raise ValueError("unsupported index version")
+        idx = cls(data["files"], data["pages"])
+        idx.build()
+        return idx
+
+    def build(self) -> None:
+        inv: Dict[str, array] = {}
+        for pi, (_fi, _pn, text) in enumerate(self.pages):
+            for tok in set(_TOK_RE.findall(srch_norm(text))):
+                arr = inv.get(tok)
+                if arr is None:
+                    inv[tok] = array("i", (pi,))
+                else:
+                    arr.append(pi)
+        self.inv = inv
+        self.by2 = {}
+        for tok in inv:
+            key = tok[:2]
+            bucket = self.by2.get(key)
+            if bucket is None:
+                self.by2[key] = [tok]
+            else:
+                bucket.append(tok)
+        self.ready = True
+
+    # ---- بحث ----
+    def _idf(self, term: str) -> float:
+        df = len(self.inv.get(term, ()))
+        n = max(len(self.pages), 1)
+        return math.log(1.0 + (n - df + 0.5) / (df + 0.5))
+
+    def _variants(self, term: str) -> List[Tuple[str, float]]:
+        """الكلمة نفسها + بدائل قريبة (تصحيح أخطاء، جذع عربي، بادئة)."""
+        out: Dict[str, float] = {term: 1.0}
+        if len(term) >= 4:
+            for w in self.by2.get(term[:2], ()):
+                if w == term or len(w) > len(term) + 1 or len(w) < len(term) - 1:
+                    continue
+                if _edit1(term, w):
+                    out.setdefault(w, 0.62)
+                    if len(out) >= 8:
+                        break
+        if len(term) >= 3:
+            extra = 0
+            for w in self.by2.get(term[:2], ()):
+                if w != term and w.startswith(term) and len(w) <= len(term) + 6:
+                    out.setdefault(w, 0.7)
+                    extra += 1
+                    if extra >= 24:
+                        break
+        if term.startswith("ال") and len(term) >= 5:
+            out.setdefault(term[2:], 0.9)
+        return list(out.items())
+
+    def search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+        terms = [t for t in srch_tokens(query) if len(t) >= 2 or t.isdigit()]
+        if not terms:
+            return []
+        terms = terms[:8]
+        scores: Counter = Counter()
+        hits: Dict[int, set] = defaultdict(set)
+        for ti, term in enumerate(terms):
+            for w, wt in self._variants(term):
+                pl = self.inv.get(w)
+                if not pl:
+                    continue
+                weight = self._idf(w) * wt
+                if any(ch.isdigit() for ch in term):
+                    weight *= 1.6          # مراجع القطع والأكواد
+                for pi in pl:
+                    scores[pi] += weight
+                    hits[pi].add(ti)
+        if not scores:
+            return []
+        strong = [t for t in terms if self._idf(t) > 1.2] or terms
+        need = len(strong) if len(strong) <= 2 else max(2, len(strong) - 1)
+        cand = [(sc, pi) for pi, sc in scores.items() if len(hits[pi]) >= need]
+        if not cand:
+            cand = [(sc, pi) for pi, sc in scores.items() if len(hits[pi]) >= max(1, need - 1)]
+        phrase = " ".join(terms)
+        scored: List[Tuple[float, int]] = []
+        for sc, pi in sorted(cand, reverse=True)[:800]:
+            fi = self.pages[pi][0]
+            title = srch_norm(self.files[fi]["t"])
+            page = srch_norm(self.pages[pi][2])
+            bonus = 2.5 * len(hits[pi])
+            exact = sum(1 for t in strong if t in page)
+            bonus += 3.0 * exact
+            if any(t in title for t in terms):
+                bonus += 2.0
+            if len(terms) > 1 and phrase in page:
+                bonus += 8.0
+            scored.append((sc + bonus, pi))
+        scored.sort(reverse=True)
+        out: List[Dict[str, Any]] = []
+        per_file: Counter = Counter()
+        per_dir: Counter = Counter()
+        seen_title: set = set()
+        for sc, pi in scored:
+            fi, pn, _txt = self.pages[pi]
+            tkey = srch_norm(self.files[fi]["t"])[:28]
+            dkey = self.files[fi].get("p") or ""
+            if tkey in seen_title or per_file[fi] >= 2 or per_dir[dkey] >= 2:
+                continue
+            seen_title.add(tkey)
+            per_file[fi] += 1
+            per_dir[dkey] += 1
+            out.append({"file": self.files[fi], "page": pn, "score": round(sc, 3),
+                        "snippet": self.snippet(pi, terms)})
+            if len(out) >= limit:
+                break
+        return out
+
+    def snippet(self, pi: int, terms: List[str], width: int = 190) -> str:
+        raw = " ".join(str(self.pages[pi][2]).split())
+        if not raw:
+            return ""
+        nt = srch_norm(raw)
+        best = -1
+        for t in sorted(terms, key=len, reverse=True):     # أطول كلمة أولاً: موضع أدق
+            pos = nt.find(t)
+            if pos >= 0:
+                best = pos
+                break
+        if best < 0:
+            for t in terms:
+                pos = nt.find(t[:max(3, len(t) - 1)])
+                if pos >= 0:
+                    best = pos
+                    break
+        if best < 0:
+            return raw[:width] + ("…" if len(raw) > width else "")
+        start = max(0, best - width // 3)
+        end = min(len(raw), start + width)
+        if start > 0:
+            space = raw.rfind(" ", max(0, start - 24), start)
+            if space >= 0:
+                start = space + 1
+        if end < len(raw):
+            space = raw.rfind(" ", max(start, end - 24), end)
+            if space > start:
+                end = space
+        return ("…" if start else "") + raw[start:end] + ("…" if end < len(raw) else "")
+
+# ===================== البحث في نص الكتالوجات =====================
+# الفهرس ملف واحد بجانب هذا الملف: search_index.json.gz (يبنيه المشرف، لا يبنى هنا).
+# إن لم يوجد الملف: التطبيق يعمل كما هو، وبطاقة البحث لا تظهر.
+SEARCH_INDEX_PATH = Path(_env("SEARCH_INDEX_FILE") or (BASE_DIR / "search_index.json.gz"))
+SEARCH_MAX_SNIPPET = 900        # أقصى طول مقطع يُرسل إلى Gemini لكل نتيجة
+SEARCH_MAX_CONTEXT = 6          # عدد النتائج التي تُرسل إلى Gemini
+GEMINI_MODEL = _env("GEMINI_MODEL") or "gemini-2.5-flash"
+GEMINI_TIMEOUT = 40
+
+_SRCH_LOCK = threading.Lock()
+_SRCH_STATE: Dict[str, Any] = {"index": None, "error": "", "built": ""}
+
+
+def search_available() -> bool:
+    """هل ملف الفهرس موجود؟ (تُستعمل لإظهار بطاقة البحث أو إخفائها)"""
+    try:
+        return SEARCH_INDEX_PATH.is_file()
+    except OSError:
+        return False
+
+
+def search_index() -> Optional["CatalogSearch"]:
+    """تحميل الفهرس مرة واحدة (أول بحث). يعيد None إذا تعذر."""
+    if _SRCH_STATE["index"] is not None:
+        return _SRCH_STATE["index"]  # type: ignore[return-value]
+    with _SRCH_LOCK:
+        if _SRCH_STATE["index"] is not None:
+            return _SRCH_STATE["index"]  # type: ignore[return-value]
+        if not search_available():
+            _SRCH_STATE["error"] = "missing"
+            return None
+        try:
+            started = time.time()
+            index = CatalogSearch.load(str(SEARCH_INDEX_PATH))
+            _SRCH_STATE["index"] = index
+            _SRCH_STATE["error"] = ""
+            log.info(
+                "فهرس البحث جاهز: %s ملف، %s صفحة، %.1s ثانية.",
+                len(index.files),
+                len(index.pages),
+                round(time.time() - started, 1),
+            )
+            return index
+        except Exception as exc:  # noqa: BLE001 - البحث لا يُسقط الموقع
+            _SRCH_STATE["error"] = "load_failed"
+            log.warning("تعذر تحميل فهرس البحث (%s): %s", SEARCH_INDEX_PATH, exc)
+            return None
+
+
+def search_warmup() -> None:
+    """تحميل مسبق في خيط خفي حتى يكون أول بحث سريعا."""
+    if not search_available():
+        return
+
+    def run() -> None:
+        try:
+            search_index()
+        except Exception:  # noqa: BLE001
+            pass
+
+    threading.Thread(target=run, name="search-warmup", daemon=True).start()
+
+
+def _file_url(fid: str, title: str, page: int) -> str:
+    return "/f/%s/%s#page=%d" % (fid, quote(str(title or "file"), safe=""), max(1, int(page or 1)))
+
+
+def search_payload(query: str, limit: int = 20) -> Dict[str, Any]:
+    """نتائج البحث كنص JSON جاهز للواجهة."""
+    q = " ".join(str(query or "").split())[:200]
+    payload: Dict[str, Any] = {"ready": search_available(), "ai": ai_enabled(), "q": q,
+                               "count": 0, "results": []}
+    if not q:
+        return payload
+    index = search_index()
+    if index is None:
+        payload["ready"] = False
+        payload["error"] = _SRCH_STATE.get("error") or "unavailable"
+        return payload
+    try:
+        hits = index.search(q, max(1, min(int(limit or 20), 40)))
+    except Exception as exc:  # noqa: BLE001
+        log.warning("خطأ في البحث «%s»: %s", q, exc)
+        payload["error"] = "search_failed"
+        return payload
+    for hit in hits:
+        f = hit["file"]
+        payload["results"].append(
+            {
+                "id": f["id"],
+                "title": f["t"],
+                "path": f.get("p") or "",
+                "page": hit["page"],
+                "url": _file_url(f["id"], f["t"], hit["page"]),
+                "snippet": hit["snippet"],
+            }
+        )
+    payload["count"] = len(payload["results"])
+    return payload
+
+
+def ai_enabled() -> bool:
+    return bool(_env("GEMINI_API_KEY"))
+
+
+def _gemini_call(prompt: str, max_tokens: int = 900, temperature: float = 0.2) -> Tuple[Optional[str], str]:
+    """نداء واحد إلى Gemini مع تجربة عدة أسماء نماذج. يعيد (النص، سبب الفشل)."""
+    key = _env("GEMINI_API_KEY")
+    if not key:
+        return None, "no_key"
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+    }
+    models = [GEMINI_MODEL] + [m for m in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash") if m != GEMINI_MODEL]
+    last = ""
+    for model in models:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % model
+        try:
+            resp = requests.post(url, params={"key": key}, json=body, timeout=GEMINI_TIMEOUT)
+            if resp.status_code in (400, 401, 403):
+                detail = ""
+                try:
+                    detail = str((resp.json().get("error") or {}).get("message") or "")[:120]
+                except Exception:  # noqa: BLE001
+                    detail = resp.text[:120]
+                last = "HTTP %s %s" % (resp.status_code, detail)
+                log.warning("Gemini رفض الطلب (%s): %s", model, last)
+                return None, last
+            if resp.status_code == 404:
+                last = "HTTP 404"
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                last = "empty_candidates"
+                continue
+            pieces = (candidates[0].get("content") or {}).get("parts") or []
+            text = "".join(str(p.get("text") or "") for p in pieces).strip()
+            if not text:
+                last = "empty_text"
+                continue
+            return text, ""
+        except Exception as exc:  # noqa: BLE001 - الشبكة لا تُسقط الموقع
+            last = str(exc)[:160]
+            log.warning("Gemini (%s) فشل: %s", model, last)
+            continue
+    return None, last
+
+
+def _has_arabic(text: str) -> bool:
+    return any("\u0600" <= ch <= "\u06ff" for ch in (text or ""))
+
+
+def _gemini_keywords(question: str) -> Tuple[str, str]:
+    """ترجمة السؤال إلى كلمات بحث فرنسية/إنجليزية (سؤال بالدارجة لا يطابق نصا فرنسيا)."""
+    prompt = (
+        "حوّل السؤال التقني التالي (بالعربية أو الدارجة) إلى 2 إلى 5 كلمات بحث بالفرنسية أو الإنجليزية "
+        "كما ترد في كتالوجات آلات تصنيع الكابلات (crimping, sertissage, courroie, lame, capteur...).\n"
+        "أعد الكلمات فقط، مفصولة بمسافة، بلا شرح ولا ترقيم.\n\nالسؤال: " + question
+    )
+    text, err = _gemini_call(prompt, 60, 0.0)
+    if not text:
+        return "", err
+    clean = " ".join(str(text).replace("\n", " ").split())
+    return clean.strip(" .;:،\"'«»")[:120], ""
+
+
+def _gemini_prompt(question: str, results: List[Dict[str, Any]], keywords: str = "") -> str:
+    parts = [
+        "أنت مساعد تقني في ورشة تصنيع الكابلات والأسلاك (crimping / stripping).",
+        "أجب عن السؤال بالاعتماد حصريا على المقاطع المأخوذة من كتالوجات الآلات أدناه.",
+        "قواعد: أجب بنفس لغة السؤال (عربية أو فرنسية أو إنجليزية)؛ اذكر بعد كل معلومة اسم الملف ورقم الصفحة بين قوسين؛",
+        "إذا لم يكن الجواب في المقاطع قل ذلك صراحة ولا تخترع؛ كن مختصرا وعمليا، وبخطوات مرقمة إذا كان السؤال عن إجراء.",
+        "",
+        "المقاطع:",
+    ]
+    for i, r in enumerate(results, 1):
+        parts.append("[%d] الملف: %s | الصفحة: %s" % (i, r["title"], r["page"]))
+        parts.append("النص: " + (r["snippet"] or "")[:SEARCH_MAX_SNIPPET])
+        parts.append("")
+    if keywords:
+        parts.append("(كلمات البحث المستعملة: %s)" % keywords)
+    parts.append("السؤال: " + question)
+    return "\n".join(parts)
+
+
+def ask_payload(question: str) -> Dict[str, Any]:
+    """سؤال للذكاء الاصطناعي مبني على نتائج البحث فقط."""
+    q = " ".join(str(question or "").split())[:300]
+    out: Dict[str, Any] = {"ok": False, "q": q, "answer": "", "sources": [], "ai": ai_enabled()}
+    if not ai_enabled():
+        out["error"] = "no_key"
+        return out
+    if not q:
+        out["error"] = "empty"
+        return out
+    index = search_index()
+    if index is None:
+        out["error"] = "no_index"
+        return out
+    try:
+        hits = index.search(q, 8)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("خطأ في بحث الذكاء الاصطناعي «%s»: %s", q, exc)
+        out["error"] = "search_failed"
+        return out
+    keywords = ""
+    kw_err = ""
+    if _has_arabic(q) or len(hits) < 2:
+        keywords, kw_err = _gemini_keywords(q)
+        if keywords:
+            try:
+                more = index.search(keywords, 8)
+            except Exception:  # noqa: BLE001
+                more = []
+            if len(more) > len(hits):
+                hits = more
+    if not hits:
+        out["error"] = "gemini_failed" if kw_err and kw_err != "no_key" else "no_hits"
+        if kw_err:
+            out["detail"] = kw_err
+        return out
+    results = [
+        {
+            "title": h["file"]["t"],
+            "page": h["page"],
+            "snippet": h["snippet"],
+            "url": _file_url(h["file"]["id"], h["file"]["t"], h["page"]),
+        }
+        for h in hits[:SEARCH_MAX_CONTEXT]
+    ]
+    answer, err = _gemini_call(_gemini_prompt(q, results, keywords), 900, 0.2)
+    if not answer:
+        out["error"] = "gemini_failed"
+        out["detail"] = err
+        return out
+    out.update({"ok": True, "answer": answer, "sources": results, "keywords": keywords})
+    return out
+
+
 class CatalogHandler(BaseHTTPRequestHandler):
     server_version = "CatalogBot"
     sys_version = ""
@@ -3321,6 +4114,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
             return
         with _DRIVE_LOCK:
             known_ext = _DRIVE_FILES.get(fid)
+        if _sa_on() and not _in_catalogue(fid):
+            self._send(b"not found", "text/plain; charset=utf-8", send_body, cache="no-store", status=404)
+            return
         try:
             if _sa_on():
                 try:
@@ -3444,6 +4240,20 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 self._send(base64.b64decode(b64), "image/png", send_body, cache="public, max-age=604800")
             elif path == "/api/applicateurs":
                 self._send(_APPS_BODY, "application/json; charset=utf-8", send_body, cache="public, max-age=600")
+            elif path == "/api/search":
+                query = parse_qs(urlsplit(self.path).query)
+                q = (query.get("q") or [""])[0]
+                try:
+                    limit = int((query.get("limit") or ["20"])[0])
+                except ValueError:
+                    limit = 20
+                body = json.dumps(search_payload(q, limit), ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
+            elif path == "/api/ask":
+                query = parse_qs(urlsplit(self.path).query)
+                q = (query.get("q") or [""])[0]
+                body = json.dumps(ask_payload(q), ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/stock":
                 rows = stock_rows()
                 body = json.dumps({"count": len(rows), "rows": rows}, ensure_ascii=False).encode("utf-8")
@@ -3451,6 +4261,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
             elif path == "/api/list":
                 query = parse_qs(urlsplit(self.path).query)
                 folder_id = (query.get("id") or [""])[0].strip() or DRIVE_ROOT_ID
+                if _sa_on() and not _in_catalogue(folder_id):
+                    self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
                 try:
                     payload = drive_children(folder_id)
                 except PermissionError:
@@ -3521,6 +4334,7 @@ def start_web_server(port: Optional[int] = None, name: str = "") -> Optional[Cat
         return None
     thread = threading.Thread(target=server.serve_forever, name="catalog-web", daemon=True)
     thread.start()
+    search_warmup()
     _WEB_META["server"] = server
     log.info("كتالوج الويب يعمل على 0.0.0.0:%s (خيط مستقل - البوت غير متأثر).", port)
     return server
