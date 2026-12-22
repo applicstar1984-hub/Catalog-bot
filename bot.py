@@ -2696,7 +2696,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     mode = "search";
     backEl.classList.add("on");
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "\u0643\u0644\u0645\u0629\u060c \u0645\u0631\u062c\u0639 \u0642\u0637\u0639\u0629\u060c \u0648\u0644\u0627 \u0633\u0624\u0627\u0644\u2026";
+    qEl.placeholder = "Mot-clé, référence ou question…";
     qEl.setAttribute("dir", "rtl");
     qEl.style.textAlign = "right";
     searchWrap.classList.add("rtl");
@@ -2782,9 +2782,9 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   }
 
   function searchHintHtml(){
-    return '<div class="srchhint"><b>\u0628\u062d\u062b \u0641\u064a \u0643\u0644 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a</b><br>'
-      + '\u0643\u062a\u0628 \u0645\u0631\u062c\u0639 \u0642\u0637\u0639\u0629 (PNOZ X2.1\u060c 870340046)\u060c \u0648\u0644\u0627 \u0627\u0633\u0645 \u0622\u0644\u0629 (Zeta 633)\u060c \u0648\u0644\u0627 \u0643\u0644\u0645\u0629 \u0645\u0646 \u0627\u0644\u0625\u062c\u0631\u0627\u0621 (hauteur de sertissage). '
-      + '\u0627\u0644\u0628\u062d\u062b \u0643\u064a\u0644\u0642\u0649 \u062d\u062a\u0649 \u0625\u0644\u0627 \u0643\u062a\u0628\u062a\u064a \u0628\u0644\u0627 \u062d\u0631\u0643\u0627\u062a \u0648\u0644\u0627 \u0628\u062e\u0637\u0623 \u0641\u064a \u0627\u0644\u062d\u0631\u0641.'
+    return '<div class="srchhint"><b>Recherche IA dans les catalogues</b><br>'
+      + 'Entrez une référence (PNOZ X2.1, 870340046), un nom de machine (Zeta 633) ou un terme technique (hauteur de sertissage). '
+      + 'La recherche ignore les accents et tolère les fautes de frappe.'
       + '<div class="chips">'
       + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'hauteur de sertissage\')">hauteur de sertissage</button>'
       + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'courroie\')">courroie</button>'
@@ -2797,34 +2797,34 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     var q = (qEl.value || "").trim();
     if (!q || !srch.data || !srch.data.ai) return "";
     if (srch.aiBusy){
-      return '<div class="aibox"><h3>' + SPARK + ' \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</h3>'
-        + '<div class="ans">\u062c\u0627\u0631\u064a \u0627\u0644\u0643\u062a\u0627\u0628\u0629\u2026</div></div>';
+      return '<div class="aibox"><h3>' + SPARK + ' IA</h3>'
+        + '<div class="ans">Rédaction…</div></div>';
     }
     if (srch.ai){
       var srcs = "", i, s;
       for (i = 0; i < srch.ai.sources.length; i++){
         s = srch.ai.sources[i];
-        srcs += '<a dir="auto" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + '] ' + esc(s.title) + ' \u00b7 \u0635\u0641\u062d\u0629 ' + esc(s.page) + '</a>';
+        srcs += '<a dir="auto" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + '] ' + esc(s.title) + ' · page ' + esc(s.page) + '</a>';
       }
-      return '<div class="aibox"><h3>' + SPARK + ' \u0627\u0644\u062c\u0648\u0627\u0628</h3>'
+      return '<div class="aibox"><h3>' + SPARK + ' Réponse IA</h3>'
         + '<div class="ans" dir="auto">' + esc(srch.ai.answer) + '</div>'
-        + (srcs ? '<div class="srcs">\u0627\u0644\u0645\u0635\u0627\u062f\u0631:' + srcs + '</div>' : '')
+        + (srcs ? '<div class="srcs">Sources :' + srcs + '</div>' : '')
         + '</div>';
     }
     if (srch.aiErr){
       var msg = srch.aiErr === "no_hits"
-        ? "\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0645\u0642\u0627\u0637\u0639 \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0644\u0647\u0627\u062f \u0627\u0644\u0633\u0624\u0627\u0644."
-        : "\u062a\u0639\u0630\u0631 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0628\u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a. \u0627\u0644\u0646\u062a\u0627\u0626\u062c \u062a\u062d\u062a \u0628\u0627\u0642\u064a\u0629 \u0643\u0645\u0627 \u0647\u064a.";
-      return '<div class="aibox"><h3>' + SPARK + ' \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</h3><div class="ans">' + msg + '</div></div>';
+        ? "Aucun extrait trouvé dans les catalogues pour cette question."
+        : "Impossible de joindre l'IA. Les résultats restent affichés ci-dessous.";
+      return '<div class="aibox"><h3>' + SPARK + ' IA</h3><div class="ans">' + msg + '</div></div>';
     }
     return '<div class="aiwrap"><button class="aibtn" type="button" onclick="window.__askAI()">'
-      + '<span style="display:flex;align-items:center;gap:8px">' + SPARK + '\u0627\u0633\u0623\u0644 \u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064a</span>'
-      + '<span class="sp">\u062c\u0648\u0627\u0628 \u0645\u0646 \u0647\u0627\u062f \u0627\u0644\u0646\u062a\u0627\u0626\u062c</span></button></div>';
+      + '<span style="display:flex;align-items:center;gap:8px">' + SPARK + "Demander à l'IA</span>"
+      + '<span class="sp">Réponse basée sur ces résultats</span></button></div>';
   }
 
   function paintSearch(){
     var raw = (qEl.value || "").trim();
-    titleEl.textContent = "\u0628\u062d\u062b \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a";
+    titleEl.textContent = "Recherche IA dans les catalogues";
     titleEl.hidden = false;
     crumbEl.hidden = true;
     if (!raw){ filesEl.innerHTML = searchHintHtml(); subEl.textContent = ""; return; }
