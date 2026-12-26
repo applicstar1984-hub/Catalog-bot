@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# v37: تسجيل دخول للويب (اسم + كود قصير)، جلسة 30 يوما، /staff و /online للمدير.
+# v37.1: البحث بالذكاء الاصطناعي: مهلة أطول مع إعادة محاولة، رجوع تلقائي للـ AI، قاموس ورشة.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -14,6 +16,15 @@
 
 كتالوج الويب: نفس الخدمة تفتح صفحة هاتف على $PORT (افتراضيا 8080) في خيط مستقل،
 بدون أي تأثير على البوت. إيقافها: WEB_CATALOG=0
+
+الدخول للويب (v37): كل صفحة تتطلب الاسم والكود.
+  USERS_FILE_NAME  اسم ملف المستخدمين في مجلد الكتالوج على Drive (الافتراضي _users.json)
+  USERS_JSON    قائمة أولية (تُستعمل مرة وحدة إذا ما كانش الملف فـ Drive)
+  ADMIN_CODE    كود المدير وحده، إذا لم يكن USERS_JSON مضبوطا
+  ADMIN_NAME    اسم المدير (اختياري، الافتراضي Admin)
+  SESSION_SECRET مفتاح توقيع الجلسة (اختياري: يُشتق من المتغيرات إن غاب)
+  SUPPORT_WHATSAPP رقم واتساب الدعم (الافتراضي +212665797208)
+  SUPPORT_HOURS   ساعات الدعم بتوقيت المغرب (الافتراضي 08:00-18:00)
 """
 
 import asyncio
@@ -21,6 +32,7 @@ import base64
 import csv
 import gzip
 import hashlib
+import hmac
 import html
 import io
 import json
@@ -72,6 +84,26 @@ LOG_PATH = Path(os.environ.get("LOG_FILE") or (BASE_DIR / "bot.log"))
 
 # شكل رمز البوت: 123456789:AAE...
 _TOKEN_RE = re.compile(r"\b\d{5,15}:[A-Za-z0-9_-]{20,}\b")
+
+# قاموس الورشة: الكلمات العربية/الدارجة -> الفرنسية/الإنجليزية المستعملة في الملفات.
+# زيد الكلمات اللي كتسمعها من العمال هنا، وحدة فالسطر: "الكلمة": "المقابل".
+WORKSHOP_GLOSSARY = {
+    "رولمان": "roulement",
+    "رولمن": "roulement",
+    "كابل": "câble",
+    "بلاصة": "plaquette",
+    "بلايص": "plaquette",
+    "حزام": "courroie",
+    "شفرة": "lame",
+    "بومبة": "pompe",
+    "مضخة": "pompe",
+    "موتور": "moteur",
+    "محرك": "moteur",
+    "فيرو": "fil",
+    "بوتون": "bouton",
+    "فوسيبل": "fusible",
+}
+
 
 
 class RedactTokens(logging.Filter):
@@ -1618,8 +1650,8 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v10";
-const SHELL = ["/", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
+const CACHE = "catalog-v11";
+const SHELL = ["/login", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -1633,7 +1665,7 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin) return;
   if (url.pathname.indexOf("/api/") === 0) return;
   if (req.mode === "navigate") {
-    e.respondWith(fetch(req).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put("/", cp)); return r; }).catch(() => caches.match("/")));
+    e.respondWith(fetch(req).then((r) => { if (r.ok && !r.redirected) { const cp = r.clone(); caches.open(CACHE).then((c) => c.put("/", cp)).catch(() => {}); } return r; }).catch(() => caches.match("/").then((hit) => hit || caches.match("/login"))));
     return;
   }
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
@@ -2163,6 +2195,27 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   .aibtn{background:#7c3aed22;color:#c4b5fd}
   .aibox h3{color:#c4b5fd}
 }
+.who{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 0}
+.who .wname{font-size:13px;font-weight:700;color:#e2e8f0}
+.who .wbadge{font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;background:#7c3aed33;color:#c4b5fd}
+.who a{font-size:12px;font-weight:700;color:#cbe6f5;text-decoration:none;background:#ffffff14;border-radius:8px;padding:5px 9px}
+.spin{display:inline-block;width:14px;height:14px;border:2px solid #c7d2fe;border-top-color:#6d28d9;border-radius:50%;margin-right:8px;vertical-align:-2px;animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.ainote{font-size:12.5px;line-height:1.55;color:#475569;margin:8px 0 0}
+.supwrap{padding:0 16px}
+.supportbtn{display:inline-flex;align-items:center;gap:7px;margin:6px 0 2px;padding:9px 13px;border-radius:999px;background:#25d36622;color:#0f766e;font-size:13px;font-weight:700;text-decoration:none;border:1px solid #25d36655}
+.supporthours{margin:8px 0 2px;font-size:12px;color:#64748b}
+@media (prefers-color-scheme:dark){.supportbtn{background:#25d36626;color:#86efac;border-color:#25d36655}.supporthours{color:#94a3b8}}
+.warn{margin:0 0 14px;padding:11px 13px;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.55;border:1px solid #fde68a}
+.ok2{margin:0 0 14px;padding:9px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:12.5px}
+.ok{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:13.5px;font-weight:600}
+.inline{display:flex;gap:6px;margin-top:8px;align-items:center}
+.codeinput{height:36px;font-size:14px;max-width:130px;border-radius:9px}
+button.mini{width:auto;height:36px;margin:0;padding:0 12px;font-size:13px;border-radius:9px}
+button.danger{background:#fee2e2;color:#b91c1c}
+.check{display:flex;align-items:center;gap:8px;font-weight:600;margin:14px 0 0}
+.check input{width:auto;height:auto}
+@media (prefers-color-scheme:dark){.ainote{color:#94a3b8}}
 </style>
 </head>
 <body>
@@ -2177,6 +2230,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
       <p id="sub">Chargement…</p>
     </div>
   </div>
+__WHO__
   <div class="search" id="searchWrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Rechercher…" aria-label="Rechercher">
@@ -2190,6 +2244,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   <h2 class="sec fileshead" id="filesTitle" hidden>Fichiers</h2>
   <section id="files" aria-live="polite"></section>
 </main>
+<div class="supwrap" id="supportWrap">__SUPPORT__</div>
 <div class="foot">__FOOT__</div>
 <noscript><div class="empty">Activez JavaScript pour voir le catalogue.</div></noscript>
 <script>
@@ -2680,7 +2735,8 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
   }
 
   var SEARCH_READY = __SEARCHREADY__;
-  var srch = {q: "", data: null, seq: 0, ai: null, aiBusy: false, aiErr: ""};
+  var ASK_TIMEOUT_MS = 65000, ASK_RETRY_MS = 1500;
+  var srch = {q: "", data: null, seq: 0, ai: null, aiBusy: false, aiErr: "", auto: false};
 
   function searchCardHtml(){
     return '<button class="stockcard" type="button" id="openSearch">'
@@ -2728,19 +2784,39 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     try { qEl.focus(); } catch (e) {}
   };
 
+  function stillOn(q){ return (qEl.value || "").trim() === q; }
+
   window.__askAI = function(){
     var q = (qEl.value || "").trim();
     if (!q || srch.aiBusy) return;
     srch.aiBusy = true; srch.aiErr = ""; srch.ai = null;
     paintSearch();
-    fetch("/api/ask?q=" + encodeURIComponent(q), {cache: "no-store"})
-      .then(function(r){ return r.json(); })
-      .then(function(j){
-        srch.aiBusy = false;
-        if (j && j.ok){ srch.ai = j; } else { srch.aiErr = (j && j.error) || "failed"; }
-        paintSearch();
-      })
-      .catch(function(){ srch.aiBusy = false; srch.aiErr = "network"; paintSearch(); });
+    var attempt = 0;
+    function go(){
+      attempt++;
+      var opts = {cache: "no-store"}, ctl = null, timer = null;
+      try {
+        ctl = new AbortController();
+        opts.signal = ctl.signal;
+        timer = setTimeout(function(){ try { ctl.abort(); } catch (e) {} }, ASK_TIMEOUT_MS);
+      } catch (e) { ctl = null; timer = null; }
+      function stopTimer(){ if (timer) { clearTimeout(timer); timer = null; } }
+      fetch("/api/ask?q=" + encodeURIComponent(q), opts)
+        .then(function(r){ stopTimer(); if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+        .then(function(j){
+          if (!stillOn(q)) return;
+          srch.aiBusy = false;
+          if (j && j.ok){ srch.ai = j; } else { srch.aiErr = (j && j.error) || "failed"; }
+          paintSearch();
+        })
+        .catch(function(){
+          stopTimer();
+          if (!stillOn(q)) return;
+          if (attempt < 2){ setTimeout(function(){ if (stillOn(q)) go(); }, ASK_RETRY_MS); return; }
+          srch.aiBusy = false; srch.aiErr = "network"; paintSearch();
+        });
+    }
+    go();
   };
 
   var SPARK = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex:0 0 auto"><path d="M12 3.5l1.9 4.6 4.6 1.9-4.6 1.9L12 16.5l-1.9-4.6L5.5 10l4.6-1.9z"/><path d="M18.2 15.2l.8 1.9 1.9.8-1.9.8-.8 1.9-.8-1.9-1.9-.8 1.9-.8z"/></svg>';
@@ -2798,7 +2874,8 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (!q || !srch.data || !srch.data.ai) return "";
     if (srch.aiBusy){
       return '<div class="aibox"><h3>' + SPARK + ' IA</h3>'
-        + '<div class="ans">Rédaction…</div></div>';
+        + '<div class="ans" dir="ltr"><span class="spin"></span><span dir="ltr">Recherche IA en cours…</span> <span dir="rtl">كنتقلب بالـ AI…</span></div>'
+        + '<div class="ainote" dir="ltr">Après une longue inactivité, la première réponse peut prendre jusqu\'à une minute.<br><span dir="rtl" style="display:block">إلا كان التطبيق ساكت شي مدة، أول جواب يقدر ياخد دقيقة.</span></div></div>';
     }
     if (srch.ai){
       var srcs = "", i, s;
@@ -2807,6 +2884,7 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
         srcs += '<a dir="auto" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + '] ' + esc(s.title) + ' · page ' + esc(s.page) + '</a>';
       }
       return '<div class="aibox"><h3>' + SPARK + ' Réponse IA</h3>'
+        + (srch.auto ? '<div class="ainote" dir="ltr">Aucun fichier ne correspond à cette recherche : voici la réponse de l\'IA.<br><span dir="rtl" style="display:block">ما لقيتش فـ الملفات، هاد الجواب من الـ AI.</span></div>' : '')
         + '<div class="ans" dir="auto">' + esc(srch.ai.answer) + '</div>'
         + (srcs ? '<div class="srcs">Sources :' + srcs + '</div>' : '')
         + '</div>';
@@ -2865,11 +2943,19 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     if (srch.data && srch.data.q === raw){ paintSearch(); return; }
     if (raw.length < 2){ paintSearch(); return; }
     var seq = ++srch.seq;
-    srch.ai = null; srch.aiErr = "";
+    srch.ai = null; srch.aiErr = ""; srch.aiBusy = false; srch.auto = false;
     filesEl.innerHTML = '<div class="load">\u062c\u0627\u0631\u064a \u0627\u0644\u0628\u062d\u062b\u2026</div>';
     fetch("/api/search?q=" + encodeURIComponent(raw) + "&limit=30", {cache: "no-store"})
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function(j){ if (seq !== srch.seq) return; srch.data = j; paintSearch(); })
+      .then(function(j){
+        if (seq !== srch.seq) return;
+        srch.data = j; srch.auto = false;
+        paintSearch();
+        if (j && j.ready && j.ai && (!j.results || !j.results.length)){
+          srch.auto = true;
+          window.__askAI();
+        }
+      })
       .catch(function(){
         if (seq !== srch.seq) return;
         filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u0627\u0644\u0628\u062d\u062b. \u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0648\u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.</div>';
@@ -2950,6 +3036,34 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
     qEl.value = ""; clearEl.classList.remove("on"); if (mode === "stock") renderStock(); else if (mode === "apps") renderApps(); else if (mode === "seal") renderSeal(); else if (mode === "search") renderSearch(); else render(); qEl.focus();
   });
 
+  var SUPEL = document.getElementById("supportBtn");
+  if (SUPEL){
+    var supTs = Date.now();
+    SUPEL.addEventListener("click", function(ev){
+      var base = SUPEL.getAttribute("href") || "";
+      if (!base) return;
+      var extra = "\nLien : " + location.href;
+      function go(url){
+        try { SUPEL.setAttribute("href", url + encodeURIComponent(extra)); } catch (e) {}
+      }
+      if (Date.now() - supTs > 300000){
+        ev.preventDefault();
+        fetch("/api/support?p=" + encodeURIComponent(location.hash || "/"), {cache: "no-store"})
+          .then(function(r){ return r.json(); })
+          .then(function(j){
+            supTs = Date.now();
+            if (j && j.open && j.url){ location.href = j.url + encodeURIComponent(extra); return; }
+            var w = document.getElementById("supportWrap");
+            if (w && j && j.hours_html){ w.innerHTML = j.hours_html; }
+          })
+          .catch(function(){ location.href = base + encodeURIComponent(extra); });
+        return false;
+      }
+      go(base);
+      return true;
+    });
+  }
+
   load("");
   if (SEARCH_READY) __searchBoot();
   if ("serviceWorker" in navigator){
@@ -2963,8 +3077,879 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 </html>
 """
 
+# ---------------------------------------------------------------------------
+# v37: تسجيل الدخول (اسم + كود قصير) + جلسة 30 يوما + من هو متصل الآن
+# كل هذا في الويب فقط: بوت تلغرام لا يتغير.
+# ---------------------------------------------------------------------------
+SESSION_COOKIE = "aounik2_session"
+SESSION_DAYS = 30
+ONLINE_WINDOW = 600  # ثانية: من نشط في آخر 10 دقائق يظهر «متصل الآن»
+LOGIN_MAX_FAILS = 8
+LOGIN_WINDOW = 600
 
-def page_html() -> bytes:
+PUBLIC_PATHS = {
+    "/login",
+    "/logout",
+    "/healthz",
+    "/health",
+    "/manifest.webmanifest",
+    "/sw.js",
+    "/icon.svg",
+    "/icon-192.png",
+    "/icon.png",
+    "/icon-512.png",
+    "/favicon.ico",
+    "/.well-known/assetlinks.json",
+}
+
+_USERS_LOCK = threading.Lock()
+_SESSIONS: Dict[str, Dict[str, Any]] = {}
+_FAILS: Dict[str, List[float]] = {}
+_CODE_RE = re.compile(r"^\d{4,6}$")
+
+USERS_FILE_NAME = re.sub(r"[^A-Za-z0-9._-]", "", _env("USERS_FILE_NAME") or "_users.json") or "_users.json"
+_USERS: Dict[str, Any] = {"list": [], "source": "none", "saved": False, "error": "", "id": ""}
+_USERS_BOOTED = {"done": False}
+_SA_WRITE_SCOPE = "https://www.googleapis.com/auth/drive"
+
+
+def _seed_from_env() -> Tuple[List[Dict[str, Any]], str]:
+    """قائمة أولية من USERS_JSON، وإلا مستخدم واحد من ADMIN_CODE."""
+    raw = _env("USERS_JSON")
+    users: List[Dict[str, Any]] = []
+    if raw:
+        data: Any = None
+        try:
+            data = json.loads(raw)
+        except (ValueError, TypeError):
+            log.warning("USERS_JSON ليس JSON صحيحا - تجاهلته.")
+        if isinstance(data, dict):
+            data = data.get("users") or data.get("staff") or []
+        if isinstance(data, list):
+            for row in data:
+                if not isinstance(row, dict):
+                    continue
+                name = str(row.get("name") or row.get("nom") or "").strip()
+                code = str(row.get("code") or "").strip()
+                if not name or not code:
+                    log.warning("USERS_JSON: سطر بلا name أو بلا code - تخطيته.")
+                    continue
+                users.append({"name": name[:40], "code": code[:12], "admin": bool(row.get("admin"))})
+        if users:
+            return _clean_users(users), "USERS_JSON"
+        log.warning("USERS_JSON فارغ أو غير صالح. كل مستخدم يحتاج name و code.")
+    admin_code = _env("ADMIN_CODE")
+    if admin_code:
+        admin_name = (_env("ADMIN_NAME") or "Admin")[:40]
+        return [{"name": admin_name, "code": admin_code[:12], "admin": True}], "ADMIN_CODE"
+    return [], "none"
+
+
+def _clean_users(rows: Any) -> List[Dict[str, Any]]:
+    """ينظف ما يُقرأ: بلا تكرار في الأكواد أو الأسماء."""
+    out: List[Dict[str, Any]] = []
+    seen_codes = set()
+    seen_names = set()
+    if not isinstance(rows, list):
+        return out
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()[:40]
+        code = str(row.get("code") or "").strip()[:12]
+        if not name or not code:
+            continue
+        key = _norm_name(name)
+        if key in seen_names or code in seen_codes:
+            log.warning("قائمة المستخدمين: سطر مكرر - تخطيته.")
+            continue
+        seen_names.add(key)
+        seen_codes.add(code)
+        out.append({"name": name, "code": code, "admin": bool(row.get("admin"))})
+    return out
+
+
+def _drive_err(resp: Any) -> str:
+    """سبب قصير بلا أسرار: رمز HTTP + رسالة Google."""
+    try:
+        code = int(getattr(resp, "status_code", 0) or 0)
+    except (TypeError, ValueError):
+        code = 0
+    reason = ""
+    try:
+        data = resp.json()
+        err = (data or {}).get("error") or {}
+        reason = str(err.get("message") or "")
+    except Exception:  # noqa: BLE001
+        reason = ""
+    reason = " ".join(reason.split())[:160]
+    if code == 403:
+        return "HTTP 403 · accès refusé (%s)" % (reason or "le compte de service n'a pas le droit d'écrire")
+    if code == 404:
+        return "HTTP 404 · introuvable"
+    return ("HTTP %d · %s" % (code, reason)).strip(" ·")
+
+
+def drive_users_find() -> Optional[str]:
+    """معرّف ملف المستخدمين داخل مجلد الكتالوج، أو None إن لم يوجد."""
+    q = "name = '%s' and '%s' in parents and trashed = false" % (USERS_FILE_NAME, DRIVE_ROOT_ID)
+    resp = requests.get(
+        "https://www.googleapis.com/drive/v3/files",
+        params={
+            "q": q,
+            "fields": "files(id,name,modifiedTime)",
+            "pageSize": "10",
+            "supportsAllDrives": "true",
+            "includeItemsFromAllDrives": "true",
+        },
+        headers={"Authorization": "Bearer " + _sa_token(scope=_SA_WRITE_SCOPE)},
+        timeout=25,
+    )
+    resp.raise_for_status()
+    files = (resp.json() or {}).get("files") or []
+    if not files:
+        return None
+    return str(files[0].get("id") or "") or None
+
+
+def drive_users_read() -> Tuple[Optional[List[Dict[str, Any]]], str]:
+    """(قائمة، "") عند النجاح، أو (None، سبب) عند الخطأ."""
+    if not _sa_on():
+        return None, "GOOGLE_SA_JSON غير مضبوط"
+    try:
+        fid = drive_users_find()
+        if not fid:
+            return None, "absent"
+        resp = requests.get(
+            "https://www.googleapis.com/drive/v3/files/" + quote(fid, safe=""),
+            params={"alt": "media", "supportsAllDrives": "true"},
+            headers={"Authorization": "Bearer " + _sa_token(scope=_SA_WRITE_SCOPE)},
+            timeout=25,
+        )
+        if resp.status_code != 200:
+            return None, _drive_err(resp)
+        data = json.loads(resp.content.decode("utf-8"))
+        rows = _clean_users(data)
+        return rows, ""
+    except requests.RequestException as exc:
+        return None, "réseau · %s" % type(exc).__name__
+    except Exception as exc:  # noqa: BLE001
+        return None, "lecture · %s" % type(exc).__name__
+
+
+def drive_users_write(rows: List[Dict[str, Any]]) -> str:
+    """يكتب القائمة كاملة في Drive. يرجع "" عند النجاح أو سبب الفشل."""
+    if not _sa_on():
+        return "GOOGLE_SA_JSON غير مضبوط"
+    body = json.dumps(rows, ensure_ascii=False, indent=1).encode("utf-8")
+    token = _sa_token(scope=_SA_WRITE_SCOPE)
+    try:
+        fid = _USERS.get("id") or drive_users_find()
+        if fid:
+            resp = requests.patch(
+                "https://www.googleapis.com/upload/drive/v3/files/" + quote(str(fid), safe=""),
+                params={"uploadType": "media", "supportsAllDrives": "true", "fields": "id,modifiedTime"},
+                headers={"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"},
+                data=body,
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                _USERS["id"] = str(fid)
+                return ""
+            return _drive_err(resp)
+        boundary = "aounik2usersboundary"
+        meta = json.dumps(
+            {"name": USERS_FILE_NAME, "parents": [DRIVE_ROOT_ID], "mimeType": "application/json"},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        payload = (
+            b"--" + boundary.encode() + b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            + meta
+            + b"\r\n--" + boundary.encode() + b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            + body
+            + b"\r\n--" + boundary.encode() + b"--\r\n"
+        )
+        resp = requests.post(
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "multipart", "supportsAllDrives": "true", "fields": "id"},
+            headers={
+                "Authorization": "Bearer " + token,
+                "Content-Type": "multipart/related; boundary=" + boundary,
+            },
+            data=payload,
+            timeout=30,
+        )
+        if resp.status_code not in (200, 201):
+            return _drive_err(resp)
+        _USERS["id"] = str((resp.json() or {}).get("id") or "")
+        return ""
+    except requests.RequestException as exc:
+        return "réseau · %s" % type(exc).__name__
+    except Exception as exc:  # noqa: BLE001
+        return "écriture · %s" % type(exc).__name__
+
+
+def users_save() -> bool:
+    """يكتب القائمة في Drive. الفشل لا يسقط التطبيق: نكمل في الذاكرة."""
+    rows = [dict(u) for u in _USERS["list"]]
+    err = drive_users_write(rows)
+    with _USERS_LOCK:
+        _USERS["saved"] = not err
+        _USERS["error"] = err
+    if err:
+        log.warning("تعذر حفظ المستخدمين في Drive (%s). التبديلات فـ الذاكرة فقط.", err)
+        return False
+    return True
+
+
+def users_load() -> None:
+    """Drive أولا، وإلا USERS_JSON، وإلا ADMIN_CODE."""
+    rows, err = drive_users_read()
+    if rows:
+        with _USERS_LOCK:
+            _USERS.update({"list": rows, "source": "drive", "saved": True, "error": ""})
+        log.info("تسجيل الدخول: %d مستخدم من Drive (%s).", len(rows), USERS_FILE_NAME)
+        return
+    if err == "absent":
+        seed, source = _seed_from_env()
+        with _USERS_LOCK:
+            _USERS.update({"list": seed, "source": source})
+        if seed:
+            if users_save():
+                _USERS["source"] = "drive"
+                log.info("تسجيل الدخول: %d مستخدم من %s، وكتبتهم في Drive.", len(seed), source)
+            else:
+                log.info("تسجيل الدخول: %d مستخدم من %s (Drive ما كتبش).", len(seed), source)
+            return
+        _USERS.update({"list": [], "source": "none", "saved": False})
+        log.warning(
+            "تسجيل الدخول غير مفعّل: لا ملف في Drive، لا USERS_JSON، لا ADMIN_CODE. "
+            "الكتالوج مفتوح للجميع كما كان."
+        )
+        return
+    seed, source = _seed_from_env()
+    with _USERS_LOCK:
+        _USERS.update({"list": seed, "source": source, "saved": False, "error": err})
+    if seed:
+        log.warning("Drive: تعذر قراءة %s (%s). %d مستخدم من %s، فـ الذاكرة فقط.",
+                    USERS_FILE_NAME, err, len(seed), source)
+    else:
+        log.warning("Drive: تعذر قراءة %s (%s)، ولا مستخدمين في المتغيرات. الكتالوج مفتوح.",
+                    USERS_FILE_NAME, err)
+
+
+def users_boot() -> None:
+    with _USERS_LOCK:
+        if _USERS_BOOTED["done"]:
+            return
+        _USERS_BOOTED["done"] = True
+    users_load()
+
+
+def users_list() -> List[Dict[str, Any]]:
+    with _USERS_LOCK:
+        return [dict(u) for u in _USERS["list"]]
+
+
+def users_source() -> str:
+    return str(_USERS.get("source") or "none")
+
+
+def users_saved() -> bool:
+    return bool(_USERS.get("saved"))
+
+
+def users_error() -> str:
+    return str(_USERS.get("error") or "")
+
+
+def auth_enabled() -> bool:
+    """بلا مستخدمين: لا نحبس أحدا (حتى لا يُقفل صاحب المتجر على نفسه)."""
+    return bool(_USERS["list"])
+
+
+def _norm_name(text: str) -> str:
+    return " ".join(str(text or "").split()).casefold()
+
+
+def _check_new(name: str, code: str, ignore: str = "") -> str:
+    if not name or len(name) > 40:
+        return "ename"
+    if not _CODE_RE.match(code):
+        return "ecode"
+    key = _norm_name(name)
+    for user in _USERS["list"]:
+        same = _norm_name(user["name"]) == _norm_name(ignore) and ignore
+        if _norm_name(user["name"]) == key and not same:
+            return "edupname"
+        if str(user["code"]) == code and not same:
+            return "edupcode"
+    return ""
+
+
+def users_add(name: str, code: str, admin: bool) -> str:
+    name = " ".join(str(name or "").split())[:40]
+    code = "".join(str(code or "").split())[:12]
+    with _USERS_LOCK:
+        err = _check_new(name, code)
+        if err:
+            return err
+        _USERS["list"].append({"name": name, "code": code, "admin": bool(admin)})
+    users_save()
+    log.info("staff: أضفت مستخدما%s", " (admin)" if admin else "")
+    return ""
+
+
+def users_set_code(name: str, code: str) -> str:
+    code = "".join(str(code or "").split())[:12]
+    if not _CODE_RE.match(code):
+        return "ecode"
+    with _USERS_LOCK:
+        target = None
+        for user in _USERS["list"]:
+            if _norm_name(user["name"]) == _norm_name(name):
+                target = user
+                break
+        if target is None:
+            return "enouser"
+        for user in _USERS["list"]:
+            if user is not target and str(user["code"]) == code:
+                return "edupcode"
+        target["code"] = code
+    users_save()
+    log.info("staff: بدلت كود واحد من العمال")
+    return ""
+
+
+def users_remove(name: str) -> str:
+    with _USERS_LOCK:
+        target = None
+        for user in _USERS["list"]:
+            if _norm_name(user["name"]) == _norm_name(name):
+                target = user
+                break
+        if target is None:
+            return "enouser"
+        admins = [u for u in _USERS["list"] if u.get("admin")]
+        if target.get("admin") and len(admins) <= 1:
+            return "elastadmin"
+        _USERS["list"] = [u for u in _USERS["list"] if u is not target]
+    users_save()
+    log.info("staff: حذفت مستخدما")
+    return ""
+
+
+def find_user(name: str, code: str) -> Optional[Dict[str, Any]]:
+    """يبحث عن المستخدم بالاسم والكود. المقارنة بزمن ثابت حتى لا تُسرّب الأكواد."""
+    want_name = _norm_name(name)
+    want_code = "".join(str(code or "").split())
+    if not want_name or not want_code:
+        return None
+    for user in users_list():
+        if _norm_name(user["name"]) != want_name:
+            continue
+        if hmac.compare_digest(str(user["code"]), want_code):
+            return user
+    return None
+
+
+def find_by_name(name: str) -> Optional[Dict[str, Any]]:
+    key = _norm_name(name)
+    for user in users_list():
+        if _norm_name(user["name"]) == key:
+            return user
+    return None
+
+
+def _session_secret() -> bytes:
+    """مفتاح توقيع الجلسة: SESSION_SECRET، وإلا مشتق من المتغيرات الموجودة."""
+    raw = _env("SESSION_SECRET")
+    if raw:
+        return hashlib.sha256(raw.encode("utf-8")).digest()
+    seed = "|".join([_env("BOT_TOKEN"), _env("GOOGLE_SA_JSON")[:300], "aounik2-session-v37"])
+    if _env("BOT_TOKEN") or _env("GOOGLE_SA_JSON"):
+        log.info("SESSION_SECRET غير مضبوط: أستعمل مفتاحا مشتقا من متغيرات الخدمة (الجلسات تبقى بعد إعادة التشغيل).")
+        return hashlib.sha256(seed.encode("utf-8")).digest()
+    log.warning("SESSION_SECRET غير مضبوط: مفتاح عشوائي، والجلسات تُلغى عند كل إعادة تشغيل.")
+    return os.urandom(32)
+
+
+_SECRET = _session_secret()
+
+
+def _b64e(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64d(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def make_session(user: Dict[str, Any]) -> str:
+    """كوكي موقّع: الاسم + صفة المدير + معرّف الجلسة."""
+    sid = _b64e(os.urandom(12))
+    payload = {"n": user["name"], "a": bool(user["admin"]), "s": sid, "t": int(time.time())}
+    body = _b64e(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    sig = hmac.new(_SECRET, body.encode("ascii"), hashlib.sha256).hexdigest()[:40]
+    now = time.time()
+    with _USERS_LOCK:
+        _SESSIONS[sid] = {"name": user["name"], "admin": bool(user["admin"]), "first": now, "last": now}
+    return body + "." + sig
+
+
+def _verify_session(token: str) -> Optional[Dict[str, Any]]:
+    try:
+        body, sig = str(token).split(".", 1)
+    except (ValueError, AttributeError):
+        return None
+    want = hmac.new(_SECRET, body.encode("ascii", "ignore"), hashlib.sha256).hexdigest()[:40]
+    if not hmac.compare_digest(sig, want):
+        return None
+    try:
+        payload = json.loads(_b64d(body).decode("utf-8"))
+    except Exception:  # noqa: BLE001 - أي كوكي تالف = غير مسجل
+        return None
+    if not isinstance(payload, dict) or not payload.get("n") or not payload.get("s"):
+        return None
+    try:
+        age = time.time() - float(payload.get("t") or 0)
+    except (TypeError, ValueError):
+        return None
+    if age < 0 or age > SESSION_DAYS * 86400:
+        return None
+    return payload
+
+
+def _cookie_header(handler: Any, value: str, max_age: int) -> str:
+    secure = (handler.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https"
+    parts = [
+        "%s=%s" % (SESSION_COOKIE, value),
+        "Path=/",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Max-Age=%d" % max_age,
+    ]
+    if secure:
+        parts.append("Secure")
+    return "; ".join(parts)
+
+
+def session_cookie(handler: Any, token: str) -> str:
+    return _cookie_header(handler, token, SESSION_DAYS * 86400)
+
+
+def clear_cookie(handler: Any) -> str:
+    return _cookie_header(handler, "", 0)
+
+
+def _cookies(handler: Any) -> Dict[str, str]:
+    out: Dict[str, str] = {}
+    raw = handler.headers.get("Cookie") or ""
+    for part in raw.split(";"):
+        if "=" in part:
+            key, val = part.split("=", 1)
+            out[key.strip()] = val.strip()
+    return out
+
+
+def session_of(handler: Any) -> Optional[Dict[str, Any]]:
+    """الجلسة الحالية من الكوكي، مع تسجيلها في قائمة «من هو متصل»."""
+    payload = _verify_session(_cookies(handler).get(SESSION_COOKIE, ""))
+    if not payload:
+        return None
+    name = str(payload["n"])
+    user = find_by_name(name)
+    if user is None:
+        if auth_enabled():
+            return None
+        admin = bool(payload.get("a"))
+    else:
+        admin = bool(user.get("admin"))
+    sess = {"name": name, "admin": admin, "sid": str(payload["s"])}
+    now = time.time()
+    with _USERS_LOCK:
+        entry = _SESSIONS.get(sess["sid"])
+        if entry is None:
+            _SESSIONS[sess["sid"]] = {"name": sess["name"], "admin": sess["admin"], "first": now, "last": now}
+        else:
+            entry["last"] = now
+            entry["name"] = sess["name"]
+            entry["admin"] = sess["admin"]
+    return sess
+
+
+def drop_session(sess: Optional[Dict[str, Any]]) -> None:
+    if not sess:
+        return
+    with _USERS_LOCK:
+        _SESSIONS.pop(sess.get("sid") or "", None)
+
+
+def online_now() -> List[Dict[str, Any]]:
+    """من كان نشطا في آخر 10 دقائق، الأحدث أولا."""
+    now = time.time()
+    out: List[Dict[str, Any]] = []
+    with _USERS_LOCK:
+        for sid, entry in list(_SESSIONS.items()):
+            idle = now - float(entry.get("last") or 0)
+            if idle > ONLINE_WINDOW:
+                continue
+            out.append(
+                {
+                    "name": entry.get("name") or "?",
+                    "admin": bool(entry.get("admin")),
+                    "idle": int(idle),
+                    "since": int(now - float(entry.get("first") or now)),
+                }
+            )
+    out.sort(key=lambda row: row["idle"])
+    return out
+
+
+def login_throttled(ip: str) -> bool:
+    now = time.time()
+    with _USERS_LOCK:
+        tries = [t for t in _FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
+        _FAILS[ip] = tries
+    return len(tries) >= LOGIN_MAX_FAILS
+
+
+def note_login_failure(ip: str) -> None:
+    with _USERS_LOCK:
+        _FAILS.setdefault(ip, []).append(time.time())
+
+
+def clear_login_failures(ip: str) -> None:
+    with _USERS_LOCK:
+        _FAILS.pop(ip, None)
+
+
+_AUTH_CSS = """
+:root{--bg:#f4f6f8;--card:#fff;--fg:#0f172a;--muted:#64748b;--brand:#0b1220;--accent:#38bdf8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;line-height:1.5}
+header{background:var(--brand);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 16px 14px}
+header h1{margin:0;font-size:19px;font-weight:700;letter-spacing:.2px}
+header p{margin:3px 0 0;font-size:12.5px;color:#9fb3c8}
+main{max-width:520px;margin:0 auto;padding:18px 16px 40px}
+.card{background:var(--card);border-radius:14px;padding:18px;box-shadow:0 1px 2px rgba(15,23,42,.08),0 8px 24px rgba(15,23,42,.06)}
+label{display:block;font-size:13px;font-weight:700;margin:14px 0 6px;color:#334155}
+input{width:100%;height:48px;border-radius:12px;border:1px solid #cbd5e1;padding:0 14px;font-size:16px;background:#fff;color:var(--fg)}
+input:focus{outline:2px solid #38bdf8;outline-offset:1px;border-color:#38bdf8}
+button{width:100%;height:48px;margin-top:18px;border:0;border-radius:12px;background:var(--brand);color:#fff;font-size:16px;font-weight:700}
+button:active{transform:translateY(1px)}
+.err{margin:0 0 4px;padding:10px 12px;border-radius:10px;background:#fef2f2;color:#b91c1c;font-size:13.5px;font-weight:600}
+.note{margin:16px 0 0;font-size:12.5px;color:var(--muted);text-align:center}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid #e2e8f0}
+th{font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:14px;background:#f1f5f9;border-radius:6px;padding:2px 7px}
+.badge{display:inline-block;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;background:#7c3aed22;color:#6d28d9;margin-left:6px}
+.badge.off{background:#e2e8f022;color:var(--muted)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#22c55e;margin-right:7px}
+.dot.idle{background:#94a3b8}
+.links{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;font-size:13.5px;font-weight:700}
+.links a{color:#0e7490;text-decoration:none;background:#0e749011;border-radius:9px;padding:8px 12px}
+h2{font-size:16px;margin:0 0 12px}
+.small{font-size:12.5px;color:var(--muted)}
+.warn{margin:0 0 14px;padding:11px 13px;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.55;border:1px solid #fde68a}
+.ok2{margin:0 0 14px;padding:9px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:12.5px}
+.ok{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:13.5px;font-weight:600}
+.person{border-top:1px solid #e2e8f0;padding:12px 0;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.person .pname{flex:1 1 100%;font-weight:700;font-size:14.5px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.person form{display:flex;gap:6px;align-items:center;margin:0}
+.person input{height:38px;width:128px;font-size:14px;border-radius:9px}
+button.mini{width:auto;height:38px;margin:0;padding:0 13px;font-size:13px;border-radius:9px;background:#0b1220}
+button.danger{background:#fee2e2;color:#b91c1c}
+.check{display:flex;align-items:center;gap:8px;font-weight:600;margin:14px 0 0}
+.check input{width:auto;height:auto}
+.supwrap{padding:14px 16px 0;text-align:center}
+.supportbtn{display:inline-flex;align-items:center;gap:7px;padding:9px 13px;border-radius:999px;background:#dcfce7;color:#0f766e;font-size:13px;font-weight:700;text-decoration:none;border:1px solid #86efac}
+.supporthours{font-size:12px;color:var(--muted);text-align:center}
+"""
+
+
+def _auth_page(title: str, heading: str, sub: str, body: str, support: str = "") -> bytes:
+    name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
+    page = (
+        "<!DOCTYPE html><html lang=\"fr\" dir=\"ltr\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
+        "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
+        "<title>" + html.escape(title) + " · " + name + "</title>"
+        "<style>" + _AUTH_CSS + "</style></head><body>"
+        "<header><h1>" + name + "</h1><p>" + html.escape(heading) + "</p></header>"
+        "<main><div class=\"card\">" + sub + body + "</div>"
+        + ("<div class=\"supwrap\">" + support + "</div>" if support else "")
+        + "<p class=\"note\">" + name + " · Accès réservé au personnel</p></main></body></html>"
+    )
+    return page.encode("utf-8")
+
+
+def login_page(err: str = "", pre_name: str = "", nxt: str = "/") -> bytes:
+    if not auth_enabled():
+        body = (
+            "<h2>Connexion non configurée</h2>"
+            "<p class=\"small\">Aucun code n'est défini sur le serveur. "
+            "Ajoutez la variable <code>USERS_JSON</code> (ou <code>ADMIN_CODE</code>) dans Railway, "
+            "puis rechargez cette page.</p>"
+        )
+        return _auth_page("Connexion", "Connexion", "", body)
+    messages = {
+        "1": "Nom ou code incorrect. Vérifiez auprès de l'administrateur.",
+        "2": "Trop de tentatives. Réessayez dans quelques minutes.",
+        "3": "Session expirée. Reconnectez-vous.",
+    }
+    alert = ""
+    if err and err in messages:
+        alert = "<p class=\"err\">" + html.escape(messages[err]) + "</p>"
+    safe_next = nxt if nxt.startswith("/") and not nxt.startswith("//") else "/"
+    body = (
+        alert
+        + "<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
+        "<input type=\"hidden\" name=\"next\" value=\"" + html.escape(safe_next) + "\">"
+        "<label for=\"name\">Nom</label>"
+        "<input id=\"name\" name=\"name\" type=\"text\" autocomplete=\"username\" "
+        "autocapitalize=\"words\" spellcheck=\"false\" required value=\""
+        + html.escape(pre_name) + "\">"
+        "<label for=\"code\">Code</label>"
+        "<input id=\"code\" name=\"code\" type=\"password\" inputmode=\"numeric\" "
+        "autocomplete=\"current-password\" pattern=\"[0-9]*\" maxlength=\"12\" required>"
+        "<button type=\"submit\">Entrer</button></form>"
+        "<p class=\"note\">Chaque employé a son nom et son code. "
+        "Demandez-les à l'administrateur.</p>"
+    )
+    return _auth_page("Connexion", "Connexion", "", body)
+
+
+def forbidden_page(why: str = "") -> bytes:
+    body = (
+        "<h2>Accès refusé</h2><p class=\"small\">"
+        + html.escape(why or "Cette page est réservée à l'administrateur.")
+        + "</p><div class=\"links\"><a href=\"/\">Retour au catalogue</a>"
+        "<a href=\"/logout\">Changer de compte</a></div>"
+    )
+    return _auth_page("Accès refusé", "Accès refusé", "", body)
+
+
+def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
+    messages = {
+        "added": ("ok", "Personne ajoutée."),
+        "code": ("ok", "Code modifié."),
+        "removed": ("ok", "Personne retirée."),
+        "ename": ("err", "Le nom ne peut pas être vide."),
+        "ecode": ("err", "Le code doit être de 4 à 6 chiffres."),
+        "edupname": ("err", "Ce nom existe déjà."),
+        "edupcode": ("err", "Ce code est déjà utilisé par quelqu'un d'autre."),
+        "enouser": ("err", "Personne trouvée avec ce nom."),
+        "elastadmin": ("err", "Impossible : c'est le dernier administrateur."),
+    }
+    flash = ""
+    if msg in messages:
+        kind, text = messages[msg]
+        flash = '<p class="%s">%s</p>' % ("ok" if kind == "ok" else "err", html.escape(text))
+
+    warn = ""
+    err = users_error()
+    if err:
+        warn = (
+            '<p class="warn"><b>Non enregistré dans Drive :</b> ' + html.escape(err)
+            + '. Les changements restent en mémoire et seront perdus au redémarrage.<br>'
+            + '<span dir="rtl">ما تسجلش فـ Drive: التبديلات كاينين غير فالذاكرة '
+            + 'وغادي يضيعو من بعد إعادة التشغيل.</span></p>'
+        )
+    elif users_saved() and users_source() == "drive":
+        warn = ('<p class="ok2">Liste enregistrée dans Drive : <code>'
+                + html.escape(USERS_FILE_NAME) + '</code></p>')
+
+    people = []
+    for user in users_list():
+        badge = "<span class=\"badge\">Admin</span>" if user.get("admin") else ""
+        uname = html.escape(user["name"])
+        people.append(
+            '<div class="person"><div class="pname">' + uname + badge
+            + ' <code>' + html.escape(str(user["code"])) + '</code></div>'
+            + '<form method="post" action="/staff/code">'
+            + '<input type="hidden" name="name" value="' + uname + '">'
+            + '<input class="codeinput" name="code" type="text" inputmode="numeric" '
+            + 'pattern="[0-9]{4,6}" maxlength="6" placeholder="Nouveau code" required>'
+            + '<button class="mini" type="submit">Changer</button></form>'
+            + '<form method="post" action="/staff/remove">'
+            + '<input type="hidden" name="name" value="' + uname + '">'
+            + '<button class="mini danger" type="submit">Retirer</button></form></div>'
+        )
+    if not people:
+        people.append('<p class="small">Aucune personne.</p>')
+
+    src = users_source()
+    src_label = {"drive": "Drive", "USERS_JSON": "USERS_JSON", "ADMIN_CODE": "ADMIN_CODE",
+                 "none": "aucune"}.get(src, src)
+    body = (
+        flash + warn
+        + "<h2>Équipe (" + str(len(users_list())) + ")</h2>"
+        + "".join(people)
+        + "<h2 style=\"margin-top:24px\">Ajouter une personne</h2>"
+        + "<form method=\"post\" action=\"/staff/add\">"
+        + "<label for=\"nname\">Nom</label>"
+        + "<input id=\"nname\" name=\"name\" type=\"text\" autocapitalize=\"words\" "
+        + "spellcheck=\"false\" maxlength=\"40\" required>"
+        + "<label for=\"ncode\">Code (4 à 6 chiffres)</label>"
+        + "<input id=\"ncode\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
+        + "pattern=\"[0-9]{4,6}\" maxlength=\"6\" required>"
+        + "<label class=\"check\"><input type=\"checkbox\" name=\"admin\" value=\"1\"> Administrateur</label>"
+        + "<button type=\"submit\">Ajouter</button></form>"
+        + "<p class=\"note\">Source : <code>" + html.escape(src_label) + "</code> · fichier "
+        + "<code>" + html.escape(USERS_FILE_NAME) + "</code> dans le dossier du catalogue. "
+        + "Les codes ne s'affichent que sur cette page.</p>"
+        + "<div class=\"links\"><a href=\"/\">Catalogue</a><a href=\"/online\">En ligne</a>"
+        + "<a href=\"/logout\">Sortir</a></div>"
+    )
+    return _auth_page("Équipe", "Équipe", "", body, support_block(sess))
+
+def online_page(sess: Dict[str, Any]) -> bytes:
+    people = online_now()
+    rows = []
+    for person in people:
+        idle = person["idle"]
+        when = "à l'instant" if idle < 60 else ("il y a %d min" % (idle // 60))
+        badge = "<span class=\"badge\">Admin</span>" if person["admin"] else ""
+        rows.append(
+            "<tr><td><span class=\"dot\"></span>" + html.escape(person["name"]) + badge + "</td>"
+            "<td class=\"small\">" + when + "</td></tr>"
+        )
+    if not rows:
+        rows.append("<tr><td colspan=\"2\" class=\"small\">Personne pour l'instant.</td></tr>")
+    body = (
+        "<meta http-equiv=\"refresh\" content=\"30\">"
+        "<h2>En ligne maintenant (" + str(len(people)) + ")</h2>"
+        "<p class=\"small\">Actifs dans les 10 dernières minutes.</p>"
+        "<table><thead><tr><th>Nom</th><th>Dernière activité</th></tr></thead><tbody>"
+        + "".join(rows)
+        + "</tbody></table>"
+        "<div class=\"links\"><a href=\"/\">Catalogue</a><a href=\"/staff\">Équipe</a>"
+        "<a href=\"/logout\">Sortir</a></div>"
+    )
+    return _auth_page("En ligne", "En ligne", "", body, support_block(sess))
+
+
+def who_chip(sess: Optional[Dict[str, Any]]) -> str:
+    """شريط صغير في رأس الصفحة: الاسم، وصفة المدير، وروابط الخروج."""
+    if not sess:
+        return ""
+    badge = "<span class=\"wbadge\">Admin</span>" if sess.get("admin") else ""
+    links = "<a href=\"/logout\">Sortir</a>"
+    if sess.get("admin"):
+        links = "<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>" + links
+    return (
+        "<div class=\"who\"><span class=\"wname\">" + html.escape(sess["name"]) + "</span>"
+        + badge + links + "</div>"
+    )
+
+# ---------------------------------------------------------------------------
+# زر «مشكل؟»: رابط واتساب لصاحب المتجر، داخل ساعات الدعم فقط (توقيت المغرب)
+# ---------------------------------------------------------------------------
+SUPPORT_TZ = "Africa/Casablanca"
+SUPPORT_WHATSAPP = re.sub(r"[^0-9]", "", _env("SUPPORT_WHATSAPP") or "+212665797208") or "212665797208"
+SUPPORT_HOURS = (_env("SUPPORT_HOURS") or "08:00-18:00").strip()
+
+
+def _support_span() -> Tuple[int, int]:
+    """(بداية، نهاية) الدعم بالدقائق من منتصف الليل. الافتراضي 08:00-18:00."""
+    match = re.match(r"^\s*(\d{1,2})[:h](\d{2})\s*[-–]\s*(\d{1,2})[:h](\d{2})\s*$", SUPPORT_HOURS)
+    if not match:
+        log.warning("SUPPORT_HOURS غير مفهوم (%s) - سأستعمل 08:00-18:00.", SUPPORT_HOURS)
+        return 8 * 60, 18 * 60
+    h1, m1, h2, m2 = (int(x) for x in match.groups())
+    if not (0 <= h1 < 24 and 0 <= h2 < 24 and 0 <= m1 < 60 and 0 <= m2 < 60):
+        log.warning("SUPPORT_HOURS خارج النطاق (%s) - سأستعمل 08:00-18:00.", SUPPORT_HOURS)
+        return 8 * 60, 18 * 60
+    return h1 * 60 + m1, h2 * 60 + m2
+
+
+SUPPORT_START, SUPPORT_END = _support_span()
+
+
+def _support_tz() -> Any:
+    """توقيت المغرب. إن لم تكن قاعدة البيانات الزمنية موجودة: +01:00 مع تحذير."""
+    try:
+        from zoneinfo import ZoneInfo
+
+        return ZoneInfo(SUPPORT_TZ)
+    except Exception:  # noqa: BLE001
+        from datetime import timedelta, timezone
+
+        log.warning(
+            "قاعدة المناطق الزمنية غير متوفرة: سأحسب ساعات الدعم بـ UTC+1 ثابتة. "
+            "في رمضان يتغير توقيت المغرب، لذلك الأفضل تثبيت tzdata."
+        )
+        return timezone(timedelta(hours=1))
+
+
+def support_now() -> Any:
+    from datetime import datetime
+
+    return datetime.now(_support_tz())
+
+
+def support_window() -> Tuple[bool, int, int, str]:
+    """(مفتوح؟، البداية، النهاية، الساعة المحلية الآن HH:MM) بتوقيت المغرب."""
+    now = support_now()
+    cur = now.hour * 60 + now.minute
+    if SUPPORT_START <= SUPPORT_END:
+        is_open = SUPPORT_START <= cur < SUPPORT_END
+    else:  # نافذة تعبر منتصف الليل
+        is_open = cur >= SUPPORT_START or cur < SUPPORT_END
+    return is_open, SUPPORT_START, SUPPORT_END, now.strftime("%H:%M")
+
+
+def _hours_fr(start: int, end: int) -> str:
+    return "%02d:%02d à %02d:%02d" % (start // 60, start % 60, end // 60, end % 60)
+
+
+def _hours_ar(start: int, end: int) -> str:
+    return "%d:%02d حتى %d:%02d" % (start // 60, start % 60, end // 60, end % 60)
+
+
+def support_link(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
+    """رابط واتساب جاهز. فارغ خارج ساعات الدعم (الحسم هنا، فالخادم)."""
+    is_open, _, _, _ = support_window()
+    if not is_open:
+        return ""
+    name = str((sess or {}).get("name") or "").strip()[:40]
+    where = str(path or "/")[:200]
+    if not where.startswith("/"):
+        where = "/"
+    text = (
+        "سلام، عندي مشكل فـ التطبيق.\n"
+        "الاسم / Nom : " + (name or "-") + "\n"
+        "الصفحة / Page : " + where + "\n"
+        "(كتب هنا شنو وقع · décrivez le problème ici)"
+    )
+    return "https://wa.me/" + SUPPORT_WHATSAPP + "?text=" + quote(text, safe="")
+
+
+def support_hours_html() -> str:
+    _, start, end, _ = support_window()
+    return (
+        '<div class="supporthours" dir="ltr">Support de ' + _hours_fr(start, end)
+        + ' · <span dir="rtl">الدعم من ' + _hours_ar(start, end) + "</span></div>"
+    )
+
+
+def support_block(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
+    """الزر إذا كان الدعم مفتوحا، وإلا سطر الساعات. لا شيء إذا لم يكن مسجلا."""
+    if not sess:
+        return ""
+    url = support_link(sess, path)
+    if not url:
+        return support_hours_html()
+    return (
+        '<a class="supportbtn" id="supportBtn" href="' + html.escape(url, quote=True) + '" '
+        'target="_blank" rel="noopener noreferrer">'
+        '<span aria-hidden="true" style="display:flex"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.9 9.9 0 0 1-3.9-.8L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg></span> Un problème ? · <span dir="rtl">مشكل؟</span></a>'
+    )
+
+
+def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
     """الصفحة الواحدة (CSS و JS داخليان، بدون أي CDN أو خط خارجي)."""
     name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
     foot = (
@@ -2974,6 +3959,8 @@ def page_html() -> bytes:
     return (
         CATALOG_HTML.replace("__NAME__", name)
         .replace("__FOOT__", foot)
+        .replace("__WHO__", who_chip(user))
+        .replace("__SUPPORT__", support_block(user, path))
         .replace("__SEARCHREADY__", "true" if search_available() else "false")
         .encode("utf-8")
     )
@@ -3110,18 +4097,21 @@ def _rs256(message: bytes) -> bytes:
     return pow(int.from_bytes(em, "big"), d, n).to_bytes(size, "big")
 
 
-def _sa_token(force: bool = False) -> str:
-    """توكن OAuth2 من حساب الخدمة (JWT grant)، مع كاش ساعة."""
+def _sa_token(force: bool = False, scope: str = "") -> str:
+    """توكن OAuth2 من حساب الخدمة (JWT grant)، مع كاش ساعة. scope فارغ = القراءة فقط."""
+    scope = scope or _SA_SCOPE
+    tkey = "token" if scope == _SA_SCOPE else "token:" + scope
+    ekey = "exp" if scope == _SA_SCOPE else "exp:" + scope
     now = time.time()
     with _SA_LOCK:
-        if not force and _SA_CACHE["token"] and now < float(_SA_CACHE["exp"]) - 120:
-            return str(_SA_CACHE["token"])
+        if not force and _SA_CACHE.get(tkey) and now < float(_SA_CACHE.get(ekey) or 0) - 120:
+            return str(_SA_CACHE[tkey])
     info = _sa_info() or {}
     token_uri = str(info.get("token_uri") or "https://oauth2.googleapis.com/token")
     header = {"alg": "RS256", "typ": "JWT"}
     claims = {
         "iss": str(info.get("client_email") or ""),
-        "scope": _SA_SCOPE,
+        "scope": scope,
         "aud": token_uri,
         "iat": int(now),
         "exp": int(now) + 3600,
@@ -3143,8 +4133,8 @@ def _sa_token(force: bool = False) -> str:
     if not token:
         raise RuntimeError("Drive SA: لا يوجد access_token")
     with _SA_LOCK:
-        _SA_CACHE["token"] = token
-        _SA_CACHE["exp"] = now + float(payload.get("expires_in") or 3600)
+        _SA_CACHE[tkey] = token
+        _SA_CACHE[ekey] = now + float(payload.get("expires_in") or 3600)
     return token
 
 
@@ -3900,6 +4890,23 @@ def _file_url(fid: str, title: str, page: int) -> str:
     return "/f/%s/%s#page=%d" % (fid, quote(str(title or "file"), safe=""), max(1, int(page or 1)))
 
 
+def glossary_expand(query: str) -> Tuple[str, List[Tuple[str, str]]]:
+    """يوسّع الاستعلام بكلمات من قاموس الورشة (عربية/دارجة -> فرنسية/إنجليزية)."""
+    q = str(query or "")
+    if not q:
+        return q, []
+    low = q.casefold()
+    extra: List[str] = []
+    used: List[Tuple[str, str]] = []
+    for word, term in WORKSHOP_GLOSSARY.items():
+        if word in low and term.casefold() not in low and term not in extra:
+            extra.append(term)
+            used.append((word, term))
+    if not extra:
+        return q, []
+    return (q + " " + " ".join(extra)), used
+
+
 def search_payload(query: str, limit: int = 20) -> Dict[str, Any]:
     """نتائج البحث كنص JSON جاهز للواجهة."""
     q = " ".join(str(query or "").split())[:200]
@@ -3918,6 +4925,17 @@ def search_payload(query: str, limit: int = 20) -> Dict[str, Any]:
         log.warning("خطأ في البحث «%s»: %s", q, exc)
         payload["error"] = "search_failed"
         return payload
+    if not hits:
+        q2, used = glossary_expand(q)
+        if used:
+            try:
+                more = index.search(q2, max(1, min(int(limit or 20), 40)))
+            except Exception:  # noqa: BLE001
+                more = []
+            if more:
+                hits = more
+                payload["expanded"] = [[w, t] for w, t in used]
+                payload["expanded_q"] = q2
     for hit in hits:
         f = hit["file"]
         payload["results"].append(
@@ -4041,6 +5059,15 @@ def ask_payload(question: str) -> Dict[str, Any]:
         log.warning("خطأ في بحث الذكاء الاصطناعي «%s»: %s", q, exc)
         out["error"] = "search_failed"
         return out
+    if not hits:
+        q2, used = glossary_expand(q)
+        if used:
+            try:
+                more = index.search(q2, 8)
+            except Exception:  # noqa: BLE001
+                more = []
+            if more:
+                hits = more
     keywords = ""
     kw_err = ""
     if _has_arabic(q) or len(hits) < 2:
@@ -4220,11 +5247,192 @@ class CatalogHandler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
 
+    # ---- v37: الدخول والخروج والجلسة -----------------------------------
+    def do_POST(self) -> None:  # noqa: N802
+        path = urlsplit(self.path).path or "/"
+        if path == "/login":
+            self._handle_login()
+            return
+        if path in ("/staff/add", "/staff/code", "/staff/remove"):
+            self._handle_staff(path)
+            return
+        self.close_connection = True
+        self._send(
+            b'{"error":"not found"}',
+            "application/json; charset=utf-8",
+            True,
+            cache="no-store",
+            status=404,
+        )
+
+    def _form(self) -> Dict[str, str]:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 8192:
+            return {}
+        try:
+            raw = self.rfile.read(length)
+        except Exception:  # noqa: BLE001
+            return {}
+        parsed = parse_qs(raw.decode("utf-8", "replace"))
+        return {key: (vals[0] if vals else "") for key, vals in parsed.items()}
+
+    def _same_origin(self) -> bool:
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return True
+        host = (self.headers.get("Host") or "").strip()
+        try:
+            return urlsplit(origin).netloc.lower() == host.lower()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _handle_staff(self, path: str) -> None:
+        form = self._form()
+        sess = session_of(self)
+        if not (sess and sess.get("admin")) or not self._same_origin():
+            self._send(
+                forbidden_page("Cette page est réservée à l'administrateur."),
+                "text/html; charset=utf-8",
+                True,
+                cache="no-store",
+                status=403,
+            )
+            return
+        if path == "/staff/add":
+            err = users_add(form.get("name", ""), form.get("code", ""), bool(form.get("admin")))
+            msg = err or "added"
+        elif path == "/staff/code":
+            err = users_set_code(form.get("name", ""), form.get("code", ""))
+            msg = err or "code"
+        else:
+            err = users_remove(form.get("name", ""))
+            msg = err or "removed"
+        self._redirect("/staff?m=" + quote(msg, safe=""))
+
+    def _handle_login(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 8192:
+            self.close_connection = True
+            self._redirect("/login?e=1")
+            return
+        try:
+            raw = self.rfile.read(length)
+        except Exception:  # noqa: BLE001
+            self._redirect("/login?e=1")
+            return
+        form = parse_qs(raw.decode("utf-8", "replace"))
+        name = (form.get("name") or [""])[0].strip()
+        code = (form.get("code") or [""])[0].strip()
+        nxt = (form.get("next") or ["/"])[0].strip()
+        if not (nxt.startswith("/") and not nxt.startswith("//")):
+            nxt = "/"
+        if not auth_enabled():
+            self._redirect("/")
+            return
+        ip = self.client_address[0] if self.client_address else ""
+        if login_throttled(ip):
+            self._redirect("/login?e=2")
+            return
+        user = find_user(name, code)
+        if not user:
+            note_login_failure(ip)
+            log.info("login refusé (nom ou code incorrect)")
+            self._redirect("/login?e=1&n=" + quote(name[:40], safe=""))
+            return
+        clear_login_failures(ip)
+        token = make_session(user)
+        log.info("login ok: %s%s", user["name"], " (admin)" if user["admin"] else "")
+        self._redirect(nxt, cookie=session_cookie(self, token))
+
+    def _redirect(self, location: str, cookie: str = "") -> None:
+        self.send_response(303)
+        self.send_header("Location", location)
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
     def _respond(self, send_body: bool) -> None:
         try:
-            path = urlsplit(self.path).path or "/"
+            parts = urlsplit(self.path)
+            path = parts.path or "/"
+            query = parse_qs(parts.query)
+            sess = session_of(self)
+
+            # ---- البوابة: كل شيء خلف الدخول ما عدا صفحة الدخول والملفات التقنية
+            if auth_enabled() and path not in PUBLIC_PATHS and not sess:
+                if path.startswith("/api/"):
+                    self._send(
+                        b'{"error":"unauthorized"}',
+                        "application/json; charset=utf-8",
+                        send_body,
+                        cache="no-store",
+                        status=401,
+                    )
+                    return
+                nxt = path + (("?" + parts.query) if parts.query else "")
+                self._redirect("/login?next=" + quote(nxt, safe=""))
+                return
+
+            if path == "/login":
+                if sess:
+                    self._redirect("/")
+                    return
+                self._send(
+                    login_page(
+                        (query.get("e") or [""])[0],
+                        (query.get("n") or [""])[0],
+                        (query.get("next") or ["/"])[0],
+                    ),
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                )
+                return
+            if path == "/logout":
+                drop_session(sess)
+                self._redirect("/login", cookie=clear_cookie(self))
+                return
+            if path == "/staff":
+                if not (sess and sess.get("admin")):
+                    self._send(
+                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        "text/html; charset=utf-8",
+                        send_body,
+                        cache="no-store",
+                        status=403,
+                    )
+                    return
+                self._send(
+                    staff_page(sess, (query.get("m") or [""])[0]),
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                )
+                return
+            if path == "/online":
+                if not (sess and sess.get("admin")):
+                    self._send(
+                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        "text/html; charset=utf-8",
+                        send_body,
+                        cache="no-store",
+                        status=403,
+                    )
+                    return
+                self._send(online_page(sess), "text/html; charset=utf-8", send_body, cache="no-store")
+                return
+
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
-                self._send(page_html(), "text/html; charset=utf-8", send_body, cache="no-cache")
+                self._send(page_html(sess, path), "text/html; charset=utf-8", send_body, cache="no-cache")
             elif path.startswith("/f/"):
                 self._send_drive_file(path, send_body)
             elif path == "/.well-known/assetlinks.json":
@@ -4241,7 +5449,6 @@ class CatalogHandler(BaseHTTPRequestHandler):
             elif path == "/api/applicateurs":
                 self._send(_APPS_BODY, "application/json; charset=utf-8", send_body, cache="public, max-age=600")
             elif path == "/api/search":
-                query = parse_qs(urlsplit(self.path).query)
                 q = (query.get("q") or [""])[0]
                 try:
                     limit = int((query.get("limit") or ["20"])[0])
@@ -4250,7 +5457,6 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 body = json.dumps(search_payload(q, limit), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/ask":
-                query = parse_qs(urlsplit(self.path).query)
                 q = (query.get("q") or [""])[0]
                 body = json.dumps(ask_payload(q), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
@@ -4259,7 +5465,6 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 body = json.dumps({"count": len(rows), "rows": rows}, ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/list":
-                query = parse_qs(urlsplit(self.path).query)
                 folder_id = (query.get("id") or [""])[0].strip() or DRIVE_ROOT_ID
                 if _sa_on() and not _in_catalogue(folder_id):
                     self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
@@ -4277,6 +5482,29 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/catalog":
                 body = json.dumps(catalog_payload(), ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
+            elif path == "/api/support":
+                is_open, start, end, now_local = support_window()
+                body = json.dumps(
+                    {
+                        "open": is_open,
+                        "url": support_link(sess, (query.get("p") or ["/"])[0]),
+                        "hours_html": support_hours_html(),
+                        "now": now_local,
+                        "tz": SUPPORT_TZ,
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
+            elif path == "/api/whoami":
+                body = json.dumps(
+                    {
+                        "auth": auth_enabled(),
+                        "name": (sess or {}).get("name", ""),
+                        "admin": bool((sess or {}).get("admin")),
+                    },
+                    ensure_ascii=False,
+                ).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/manifest.webmanifest":
                 self._send(manifest_json().encode("utf-8"), "application/manifest+json; charset=utf-8", send_body, cache="public, max-age=600")
@@ -4309,7 +5537,6 @@ class CatalogHandler(BaseHTTPRequestHandler):
             except Exception:  # noqa: BLE001
                 pass
 
-
 def web_enabled() -> bool:
     """يمكن إيقاف الكتالوج بمتغير WEB_CATALOG=0 إن أراد البائع."""
     return _env("WEB_CATALOG").lower() not in ("0", "off", "false", "no")
@@ -4320,6 +5547,7 @@ def start_web_server(port: Optional[int] = None, name: str = "") -> Optional[Cat
     existing = _WEB_META.get("server")
     if isinstance(existing, CatalogHTTPServer):
         return existing
+    users_boot()
     if name:
         _WEB_META["name"] = name
     port = web_port() if port is None else int(port)
@@ -4337,6 +5565,10 @@ def start_web_server(port: Optional[int] = None, name: str = "") -> Optional[Cat
     search_warmup()
     _WEB_META["server"] = server
     log.info("كتالوج الويب يعمل على 0.0.0.0:%s (خيط مستقل - البوت غير متأثر).", port)
+    if auth_enabled():
+        log.info("تسجيل الدخول مفعّل: %d مستخدم (المصدر: %s).", len(users_list()), users_source())
+    else:
+        log.warning("تسجيل الدخول غير مفعّل: الكتالوج مفتوح. زيد USERS_JSON أو ADMIN_CODE.")
     return server
 
 
