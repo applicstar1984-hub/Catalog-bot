@@ -90,6 +90,8 @@ _TOKEN_RE = re.compile(r"\b\d{5,15}:[A-Za-z0-9_-]{20,}\b")
 WORKSHOP_GLOSSARY = {
     "رولمان": "roulement",
     "رولمن": "roulement",
+    "رولمة": "roulement",
+    "نبدل": "changement",
     "كابل": "câble",
     "بلاصة": "plaquette",
     "بلايص": "plaquette",
@@ -4733,7 +4735,7 @@ class CatalogSearch:
             out.setdefault(term[2:], 0.9)
         return list(out.items())
 
-    def search(self, query: str, limit: int = 20) -> List[Dict[str, Any]]:
+    def search(self, query: str, limit: int = 20, snippet_width: int = 190) -> List[Dict[str, Any]]:
         terms = [t for t in srch_tokens(query) if len(t) >= 2 or t.isdigit()]
         if not terms:
             return []
@@ -4787,7 +4789,7 @@ class CatalogSearch:
             per_file[fi] += 1
             per_dir[dkey] += 1
             out.append({"file": self.files[fi], "page": pn, "score": round(sc, 3),
-                        "snippet": self.snippet(pi, terms)})
+                        "snippet": self.snippet(pi, terms, snippet_width)})
             if len(out) >= limit:
                 break
         return out
@@ -4828,7 +4830,10 @@ class CatalogSearch:
 # إن لم يوجد الملف: التطبيق يعمل كما هو، وبطاقة البحث لا تظهر.
 SEARCH_INDEX_PATH = Path(_env("SEARCH_INDEX_FILE") or (BASE_DIR / "search_index.json.gz"))
 SEARCH_MAX_SNIPPET = 900        # أقصى طول مقطع يُرسل إلى Gemini لكل نتيجة
-SEARCH_MAX_CONTEXT = 6          # عدد النتائج التي تُرسل إلى Gemini
+SEARCH_MAX_CONTEXT = 12         # عدد النتائج التي تُرسل إلى Gemini
+ASK_HITS = 12                   # كم نتيجة نطلب من الفهرس لسؤال الذكاء الاصطناعي
+ASK_SNIPPET_WIDTH = 650         # عرض المقطع (حرف) لكل نتيجة: فقرة لا سطر
+PROMPT_MAX_CHARS = 26000        # سقف حجم الموجّه كاملا
 GEMINI_MODEL = _env("GEMINI_MODEL") or "gemini-2.5-flash"
 GEMINI_TIMEOUT = 40
 
@@ -5022,10 +5027,13 @@ def _gemini_keywords(question: str) -> Tuple[str, str]:
 
 def _gemini_prompt(question: str, results: List[Dict[str, Any]], keywords: str = "") -> str:
     parts = [
-        "أنت مساعد تقني في ورشة تصنيع الكابلات والأسلاك (crimping / stripping).",
-        "أجب عن السؤال بالاعتماد حصريا على المقاطع المأخوذة من كتالوجات الآلات أدناه.",
-        "قواعد: أجب بنفس لغة السؤال (عربية أو فرنسية أو إنجليزية)؛ اذكر بعد كل معلومة اسم الملف ورقم الصفحة بين قوسين؛",
-        "إذا لم يكن الجواب في المقاطع قل ذلك صراحة ولا تخترع؛ كن مختصرا وعمليا، وبخطوات مرقمة إذا كان السؤال عن إجراء.",
+        "أنت مساعد تقني في ورشة تصنيع الكابلات والأسلاك (crimping / sertissage).",
+        "أجب اعتمادا على المقاطع المأخوذة من كتالوجات الآلات أدناه. هذه المقاطع هي مصدرك الوحيد.",
+        "أجب عن كل جزء من السؤال تدعمه المقاطع، ولو جزئيا: قدّم الأنواع أو الأرقام أو الخطوات التي تجدها فيها.",
+        "إذا كانت المقاطع تغطي جزءا فقط: أجب عن ذلك الجزء أولا، ثم أضف سطرا واحدا يسمي ما لم تجده.",
+        "لا تكتب أن الإجابة غير متوفرة إذا كانت المقاطع تدعم أي جزء من السؤال. لا تعتذر. ابدأ بالجواب مباشرة.",
+        "أجب بنفس لغة السؤال. اذكر بعد كل معلومة اسم الملف ورقم الصفحة بين قوسين. "
+        "كن عمليا، وبخطوات مرقمة إذا كان السؤال عن إجراء.",
         "",
         "المقاطع:",
     ]
@@ -5036,7 +5044,47 @@ def _gemini_prompt(question: str, results: List[Dict[str, Any]], keywords: str =
     if keywords:
         parts.append("(كلمات البحث المستعملة: %s)" % keywords)
     parts.append("السؤال: " + question)
-    return "\n".join(parts)
+    text = "\n".join(parts)
+    if len(text) > PROMPT_MAX_CHARS:
+        text = text[:PROMPT_MAX_CHARS] + "\n…"
+    return text
+
+
+ASK_REFUSAL = re.compile(
+    r"(غير متوفرة|غير متوفر|غير موجودة في المقاطع|غير موجود في المقاطع|"
+    r"لا يوجد في المقاطع|لا توجد في المقاطع|لم أجد في المقاطع|"
+    r"not (?:available|found) in the (?:provided |given )?(?:excerpts|passages|snippets)|"
+    r"pas (?:disponible|trouv\w*|pr\w*sent) dans les extraits|"
+    r"je ne trouve pas dans les extraits)",
+    re.I,
+)
+
+
+def _merge_hits(primary: List[Dict[str, Any]], secondary: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """يدمج نتيجتين بلا تكرار (نفس الملف ونفس الصفحة)، الأولوية للنتائج الأولى."""
+    out: List[Dict[str, Any]] = []
+    seen = set()
+    for group in (primary, secondary):
+        for hit in group:
+            fid = str((hit.get("file") or {}).get("id") or "")
+            key = (fid, hit.get("page"))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(hit)
+    return out
+
+
+def _ask_results(hits: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    return [
+        {
+            "title": h["file"]["t"],
+            "page": h["page"],
+            "snippet": h["snippet"],
+            "url": _file_url(h["file"]["id"], h["file"]["t"], h["page"]),
+        }
+        for h in hits[:limit]
+    ]
 
 
 def ask_payload(question: str) -> Dict[str, Any]:
@@ -5054,51 +5102,63 @@ def ask_payload(question: str) -> Dict[str, Any]:
         out["error"] = "no_index"
         return out
     try:
-        hits = index.search(q, 8)
+        hits = index.search(q, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
     except Exception as exc:  # noqa: BLE001
         log.warning("خطأ في بحث الذكاء الاصطناعي «%s»: %s", q, exc)
         out["error"] = "search_failed"
         return out
-    if not hits:
+    if len(hits) < 4:
         q2, used = glossary_expand(q)
         if used:
             try:
-                more = index.search(q2, 8)
+                more = index.search(q2, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
             except Exception:  # noqa: BLE001
                 more = []
             if more:
-                hits = more
+                hits = _merge_hits(hits, more)
+    arabic = _has_arabic(q)
     keywords = ""
     kw_err = ""
-    if _has_arabic(q) or len(hits) < 2:
+    kw_hits: List[Dict[str, Any]] = []
+    if arabic or len(hits) < 4:
         keywords, kw_err = _gemini_keywords(q)
         if keywords:
             try:
-                more = index.search(keywords, 8)
+                kw_hits = index.search(keywords, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
             except Exception:  # noqa: BLE001
-                more = []
-            if len(more) > len(hits):
-                hits = more
+                kw_hits = []
+            if kw_hits:
+                hits = _merge_hits(hits, kw_hits) if hits else kw_hits
     if not hits:
         out["error"] = "gemini_failed" if kw_err and kw_err != "no_key" else "no_hits"
         if kw_err:
             out["detail"] = kw_err
         return out
-    results = [
-        {
-            "title": h["file"]["t"],
-            "page": h["page"],
-            "snippet": h["snippet"],
-            "url": _file_url(h["file"]["id"], h["file"]["t"], h["page"]),
-        }
-        for h in hits[:SEARCH_MAX_CONTEXT]
-    ]
-    answer, err = _gemini_call(_gemini_prompt(q, results, keywords), 900, 0.2)
+    results = _ask_results(hits, SEARCH_MAX_CONTEXT)
+    answer, err = _gemini_call(_gemini_prompt(q, results, keywords), 1200, 0.2)
     if not answer:
         out["error"] = "gemini_failed"
         out["detail"] = err
         return out
-    out.update({"ok": True, "answer": answer, "sources": results, "keywords": keywords})
+    passes = 1
+    if ASK_REFUSAL.search(answer) and not kw_hits:
+        keywords, kw_err = _gemini_keywords(q)
+        if keywords:
+            try:
+                kw_hits = index.search(keywords, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
+            except Exception:  # noqa: BLE001
+                kw_hits = []
+    if ASK_REFUSAL.search(answer) and kw_hits:
+        alt = _ask_results(kw_hits, SEARCH_MAX_CONTEXT)
+        if alt:
+            answer2, _err2 = _gemini_call(_gemini_prompt(q, alt, keywords), 1200, 0.2)
+            passes = 2
+            if answer2 and not ASK_REFUSAL.search(answer2):
+                answer = answer2
+                results = alt
+                out["second_pass"] = True
+    out.update({"ok": True, "answer": answer, "sources": results, "keywords": keywords,
+                "hits": len(hits), "passes": passes})
     return out
 
 
