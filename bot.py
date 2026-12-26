@@ -1650,8 +1650,8 @@ _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
 
 SERVICE_WORKER = """
-const CACHE = "catalog-v11";
-const SHELL = ["/login", "/manifest.webmanifest", "/icon-192.png", "/icon.svg"];
+const CACHE = "catalog-v12";
+const SHELL = ["/manifest.webmanifest", "/icon-192.png", "/icon-512.png", "/icon.svg"];
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
 });
@@ -1665,7 +1665,7 @@ self.addEventListener("fetch", (e) => {
   if (url.origin !== location.origin) return;
   if (url.pathname.indexOf("/api/") === 0) return;
   if (req.mode === "navigate") {
-    e.respondWith(fetch(req).then((r) => { if (r.ok && !r.redirected) { const cp = r.clone(); caches.open(CACHE).then((c) => c.put("/", cp)).catch(() => {}); } return r; }).catch(() => caches.match("/").then((hit) => hit || caches.match("/login"))));
+    e.respondWith(fetch(req).then((r) => { if (r.ok && !r.redirected) { const cp = r.clone(); caches.open(CACHE).then((c) => c.put("/", cp)).catch(() => {}); } return r; }).catch(() => caches.match("/").then((hit) => hit || new Response("Hors ligne \u00b7 \u0628\u0644\u0627 \u0627\u062a\u0635\u0627\u0644", {status: 503, headers: {"Content-Type": "text/plain; charset=utf-8"}}))));
     return;
   }
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
@@ -3068,7 +3068,9 @@ __WHO__
   if (SEARCH_READY) __searchBoot();
   if ("serviceWorker" in navigator){
     window.addEventListener("load", function(){
-      navigator.serviceWorker.register("/sw.js").catch(function(){});
+      navigator.serviceWorker.register("/sw.js", {updateViaCache: "none"})
+        .then(function(reg){ try { reg.update(); } catch (e) {} })
+        .catch(function(){});
     });
   }
 })();
@@ -3936,9 +3938,7 @@ def support_hours_html() -> str:
 
 
 def support_block(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
-    """الزر إذا كان الدعم مفتوحا، وإلا سطر الساعات. لا شيء إذا لم يكن مسجلا."""
-    if not sess:
-        return ""
+    """الزر إذا كان الدعم مفتوحا، وإلا سطر الساعات. يظهر حتى بلا تسجيل دخول."""
     url = support_link(sess, path)
     if not url:
         return support_hours_html()
