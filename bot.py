@@ -4,6 +4,7 @@
 # v37.1: البحث بالذكاء الاصطناعي: مهلة أطول مع إعادة محاولة، رجوع تلقائي للـ AI، قاموس ورشة.
 # v38: الاسم فـ الدخول بلا نقط ولا شرطات ولا مسافات (والاسم المكرر كيفشل)، صفحة «الكود ديالي» (/me)، الكود من 3 أرقام.
 # v39: حفظ لائحة المستخدمين فـ ملف محلي (USERS_PATH) كبديل لـ Drive، كتابة ذرية، وكيتقرا قبل USERS_JSON.
+# v40: قبول Origin: null (تطبيق WebView) فـ /me/code و /staff/* — كان كيرجع Accès refusé.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -5557,7 +5558,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
     def _same_origin(self) -> bool:
         origin = (self.headers.get("Origin") or "").strip()
-        if not origin:
+        # v40: بعض التطبيقات (WebView) كتصيفط Origin: null فـ POST، وكان كيرجع 403
+        # "Accès refusé". الكوكي SameSite=Lax كافي ضد CSRF، إذن null = بحال بلا Origin.
+        if not origin or origin.lower() == "null":
             return True
         host = (self.headers.get("Host") or "").strip()
         try:
