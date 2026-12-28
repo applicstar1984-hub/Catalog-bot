@@ -2,6 +2,8 @@
 # -*- coding: utf-8 -*-
 # v37: تسجيل دخول للويب (اسم + كود قصير)، جلسة 30 يوما، /staff و /online للمدير.
 # v37.1: البحث بالذكاء الاصطناعي: مهلة أطول مع إعادة محاولة، رجوع تلقائي للـ AI، قاموس ورشة.
+# v38: الاسم فـ الدخول بلا نقط ولا شرطات ولا مسافات (والاسم المكرر كيفشل)، صفحة «الكود ديالي» (/me)، الكود من 3 أرقام.
+# v39: حفظ لائحة المستخدمين فـ ملف محلي (USERS_PATH) كبديل لـ Drive، كتابة ذرية، وكيتقرا قبل USERS_JSON.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -3109,9 +3111,29 @@ PUBLIC_PATHS = {
 _USERS_LOCK = threading.Lock()
 _SESSIONS: Dict[str, Dict[str, Any]] = {}
 _FAILS: Dict[str, List[float]] = {}
-_CODE_RE = re.compile(r"^\d{4,6}$")
+_CODE_RE = re.compile(r"^\d{3,6}$")
 
 USERS_FILE_NAME = re.sub(r"[^A-Za-z0-9._-]", "", _env("USERS_FILE_NAME") or "_users.json") or "_users.json"
+# v39: ملف محلي للائحة المستخدمين، باش تبديلات المدير تعيش بلا Drive.
+USERS_PATH_ENV = (_env("USERS_PATH") or "").strip()
+USERS_VOLUME_DIR = "/data"  # وحدة تخزين Railway (Volume) كتربط هنا
+_USERS_PATH_CACHE: Dict[str, str] = {}
+_USERS_FILE_LOCK = threading.Lock()
+
+
+def users_path() -> str:
+    """مسار الملف المحلي: USERS_PATH، وإلا /data (وحدة تخزين)، وإلا مجلد التطبيق."""
+    cached = _USERS_PATH_CACHE.get("path")
+    if cached:
+        return cached
+    if USERS_PATH_ENV:
+        path = USERS_PATH_ENV
+    elif os.path.isdir(USERS_VOLUME_DIR) and os.access(USERS_VOLUME_DIR, os.W_OK):
+        path = os.path.join(USERS_VOLUME_DIR, USERS_FILE_NAME)
+    else:
+        path = str(BASE_DIR / USERS_FILE_NAME)
+    _USERS_PATH_CACHE["path"] = path
+    return path
 _USERS: Dict[str, Any] = {"list": [], "source": "none", "saved": False, "error": "", "id": ""}
 _USERS_BOOTED = {"done": False}
 _SA_WRITE_SCOPE = "https://www.googleapis.com/auth/drive"
@@ -3150,9 +3172,14 @@ def _seed_from_env() -> Tuple[List[Dict[str, Any]], str]:
 
 
 def _clean_users(rows: Any) -> List[Dict[str, Any]]:
-    """ينظف ما يُقرأ: بلا تكرار في الأكواد أو الأسماء."""
+    """ينظف ما يُقرأ: بلا سطر مكرر تماما، وبلا كود مكرر.
+
+    v38: اسمان يتطابقان بعد تجاهل النقط والمسافات يبقاو بجوج فـ اللائحة،
+    والدخول بذلك الاسم كيفشل بدل ما نختار واحد منهم بالغلط.
+    """
     out: List[Dict[str, Any]] = []
     seen_codes = set()
+    seen_rows = set()
     seen_names = set()
     if not isinstance(rows, list):
         return out
@@ -3164,10 +3191,13 @@ def _clean_users(rows: Any) -> List[Dict[str, Any]]:
         if not name or not code:
             continue
         key = _norm_name(name)
-        if key in seen_names or code in seen_codes:
+        if (key, code) in seen_rows or code in seen_codes:
             log.warning("قائمة المستخدمين: سطر مكرر - تخطيته.")
             continue
+        if key in seen_names:
+            log.warning("قائمة المستخدمين: اسم مكرر بعد التطبيع - الدخول به ممنوع حتى يصلحه المدير.")
         seen_names.add(key)
+        seen_rows.add((key, code))
         seen_codes.add(code)
         out.append({"name": name, "code": code, "admin": bool(row.get("admin"))})
     return out
@@ -3293,53 +3323,122 @@ def drive_users_write(rows: List[Dict[str, Any]]) -> str:
         return "écriture · %s" % type(exc).__name__
 
 
+def users_file_read() -> Tuple[Optional[List[Dict[str, Any]]], str]:
+    """(قائمة، "") أو (None، سبب). «absent» إذا ما كانش الملف."""
+    path = users_path()
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        return None, "absent"
+    except OSError as exc:
+        return None, "lecture · %s" % type(exc).__name__
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None, "json"
+    rows = _clean_users(data)
+    if not rows:
+        return None, "vide"
+    return rows, ""
+
+
+def users_file_write(rows: List[Dict[str, Any]]) -> str:
+    """يكتب القائمة فـ الملف المحلي بكتابة ذرية (ملف مؤقت ثم os.replace). يرجع "" أو السبب."""
+    path = users_path()
+    body = json.dumps(rows, ensure_ascii=False, indent=1)
+    tmp = path + ".tmp"
+    with _USERS_FILE_LOCK:
+        try:
+            folder = os.path.dirname(path)
+            if folder and not os.path.isdir(folder):
+                os.makedirs(folder, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(body)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+            return ""
+        except OSError as exc:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            return "fichier · %s" % type(exc).__name__
+
+
 def users_save() -> bool:
-    """يكتب القائمة في Drive. الفشل لا يسقط التطبيق: نكمل في الذاكرة."""
+    """يكتب القائمة: Drive إذا كان مضبوطا، وإلا (أو إذا فشل) الملف المحلي.
+
+    v39: الفشل فـ بجوج ما كيسقطش التطبيق: نكمل فـ الذاكرة مع تحذير فـ /staff.
+    """
     rows = [dict(u) for u in _USERS["list"]]
-    err = drive_users_write(rows)
+    drive_err = drive_users_write(rows) if _sa_on() else "Drive غير مضبوط"
+    if not drive_err:
+        with _USERS_LOCK:
+            _USERS["saved"] = True
+            _USERS["error"] = ""
+            _USERS["source"] = "drive"
+        return True
+    file_err = users_file_write(rows)
+    if not file_err:
+        with _USERS_LOCK:
+            _USERS["saved"] = True
+            _USERS["error"] = ""
+            _USERS["source"] = "file"
+        log.info("Drive غير متاح (%s): حفظت %d مستخدم فـ الملف المحلي (%s).", drive_err, len(rows), users_path())
+        return True
     with _USERS_LOCK:
-        _USERS["saved"] = not err
-        _USERS["error"] = err
-    if err:
-        log.warning("تعذر حفظ المستخدمين في Drive (%s). التبديلات فـ الذاكرة فقط.", err)
-        return False
-    return True
+        _USERS["saved"] = False
+        _USERS["error"] = file_err
+    log.warning(
+        "تعذر حفظ المستخدمين (Drive: %s · الملف: %s). التبديلات فـ الذاكرة فقط.",
+        drive_err,
+        file_err,
+    )
+    return False
 
 
 def users_load() -> None:
-    """Drive أولا، وإلا USERS_JSON، وإلا ADMIN_CODE."""
-    rows, err = drive_users_read()
+    """Drive أولا، وإلا الملف المحلي، وإلا USERS_JSON، وإلا ADMIN_CODE.
+
+    v39: الملف المحلي كيجي قبل USERS_JSON، حتى ما يرجعش البذر القديم فوق
+    اللائحة اللي بدل فيها المدير من /staff.
+    """
+    path = users_path()
+    rows, drive_err = drive_users_read()
     if rows:
         with _USERS_LOCK:
             _USERS.update({"list": rows, "source": "drive", "saved": True, "error": ""})
         log.info("تسجيل الدخول: %d مستخدم من Drive (%s).", len(rows), USERS_FILE_NAME)
         return
-    if err == "absent":
-        seed, source = _seed_from_env()
+    if drive_err:
+        log.info("Drive للمستخدمين غير متاح (%s).", drive_err)
+    local, file_err = users_file_read()
+    if local:
         with _USERS_LOCK:
-            _USERS.update({"list": seed, "source": source})
-        if seed:
-            if users_save():
-                _USERS["source"] = "drive"
-                log.info("تسجيل الدخول: %d مستخدم من %s، وكتبتهم في Drive.", len(seed), source)
-            else:
-                log.info("تسجيل الدخول: %d مستخدم من %s (Drive ما كتبش).", len(seed), source)
-            return
-        _USERS.update({"list": [], "source": "none", "saved": False})
-        log.warning(
-            "تسجيل الدخول غير مفعّل: لا ملف في Drive، لا USERS_JSON، لا ADMIN_CODE. "
-            "الكتالوج مفتوح للجميع كما كان."
-        )
+            _USERS.update({"list": local, "source": "file", "saved": True, "error": ""})
+        log.info("تسجيل الدخول: %d مستخدم من الملف المحلي (%s).", len(local), path)
         return
+    if file_err and file_err != "absent":
+        log.warning("تعذر قراءة الملف المحلي %s (%s).", path, file_err)
     seed, source = _seed_from_env()
     with _USERS_LOCK:
-        _USERS.update({"list": seed, "source": source, "saved": False, "error": err})
+        _USERS.update({"list": seed, "source": source, "saved": False, "error": ""})
     if seed:
-        log.warning("Drive: تعذر قراءة %s (%s). %d مستخدم من %s، فـ الذاكرة فقط.",
-                    USERS_FILE_NAME, err, len(seed), source)
-    else:
-        log.warning("Drive: تعذر قراءة %s (%s)، ولا مستخدمين في المتغيرات. الكتالوج مفتوح.",
-                    USERS_FILE_NAME, err)
+        if users_save():
+            log.info("تسجيل الدخول: %d مستخدم من %s، وحفظتهم فـ %s (%s).",
+                     len(seed), source, _USERS.get("source"), path)
+        else:
+            log.warning("تسجيل الدخول: %d مستخدم من %s، فـ الذاكرة فقط (لا Drive لا ملف).",
+                        len(seed), source)
+        return
+    _USERS.update({"list": [], "source": "none", "saved": False})
+    log.warning(
+        "تسجيل الدخول غير مفعّل: لا Drive، لا ملف محلي (%s)، لا USERS_JSON، لا ADMIN_CODE. "
+        "الكتالوج مفتوح للجميع كما كان.",
+        path,
+    )
 
 
 def users_boot() -> None:
@@ -3372,8 +3471,25 @@ def auth_enabled() -> bool:
     return bool(_USERS["list"])
 
 
+# v38: النقط والشرطات والفواصل والمسافات ما كتحسبش فـ الاسم.
+_NAME_SKIP_RE = re.compile(r"[\s.\-\_'’‘`´,]+")
+
+
 def _norm_name(text: str) -> str:
-    return " ".join(str(text or "").split()).casefold()
+    """مفتاح الاسم: بلا مسافات ولا نقط ولا شرطات (v38).
+
+    Y.AOUNI = Y. AOUNI = y aouni = y-aouni → نفس المفتاح.
+    """
+    flat = unicodedata.normalize("NFKC", str(text or "")).casefold()
+    return _NAME_SKIP_RE.sub("", flat)
+
+
+def _code_eq(stored: str, given: str) -> bool:
+    """مقارنة كود بزمن ثابت. أي حرف غير ASCII فـ المُدخل = لا يطابق."""
+    try:
+        return hmac.compare_digest(str(stored), str(given))
+    except TypeError:
+        return False
 
 
 def _check_new(name: str, code: str, ignore: str = "") -> str:
@@ -3425,6 +3541,32 @@ def users_set_code(name: str, code: str) -> str:
     return ""
 
 
+def users_change_own_code(name: str, current: str, new: str) -> str:
+    """v38: المستخدم كيبدل الكود ديالو هو. الاسم كيجي من الجلسة، ماشي من الفورم.
+
+    كيتحقق من الكود الحالي أولا، ومن بعد كيكتب عبر users_save() بحال صفحة /staff.
+    """
+    current = "".join(str(current or "").split())
+    new = "".join(str(new or "").split())[:12]
+    if not _CODE_RE.match(new):
+        return "ecode"
+    key = _norm_name(name)
+    with _USERS_LOCK:
+        matches = [u for u in _USERS["list"] if _norm_name(u["name"]) == key]
+        if len(matches) != 1:
+            return "enouser"
+        target = matches[0]
+        if not current or not _code_eq(str(target["code"]), current):
+            return "ebadcode"
+        for user in _USERS["list"]:
+            if user is not target and str(user["code"]) == new:
+                return "edupcode"
+        target["code"] = new
+    users_save()
+    log.info("الكود ديالي: مستخدم بدل الكود ديالو")
+    return ""
+
+
 def users_remove(name: str) -> str:
     with _USERS_LOCK:
         target = None
@@ -3444,24 +3586,36 @@ def users_remove(name: str) -> str:
 
 
 def find_user(name: str, code: str) -> Optional[Dict[str, Any]]:
-    """يبحث عن المستخدم بالاسم والكود. المقارنة بزمن ثابت حتى لا تُسرّب الأكواد."""
+    """يبحث عن المستخدم بالاسم والكود. المقارنة بزمن ثابت حتى لا تُسرّب الأكواد.
+
+    v38: الاسم كيتقارن بلا نقط ولا مسافات. وإذا كان فـ اللائحة أكثر من اسم
+    عندهم نفس المفتاح، الدخول كيفشل (fail closed) بدل ما نختار واحد منهم.
+    """
     want_name = _norm_name(name)
     want_code = "".join(str(code or "").split())
     if not want_name or not want_code:
         return None
-    for user in users_list():
-        if _norm_name(user["name"]) != want_name:
-            continue
-        if hmac.compare_digest(str(user["code"]), want_code):
-            return user
+    matches = [u for u in users_list() if _norm_name(u["name"]) == want_name]
+    if len(matches) != 1:
+        if len(matches) > 1:
+            log.warning("login refusé: nom ambigu après normalisation")
+        return None
+    if _code_eq(str(matches[0]["code"]), want_code):
+        return matches[0]
     return None
 
 
 def find_by_name(name: str) -> Optional[Dict[str, Any]]:
+    """المستخدم من الاسم (الجلسة). اسم مكرر: المطابقة الحرفية، وإلا لا أحد."""
     key = _norm_name(name)
-    for user in users_list():
-        if _norm_name(user["name"]) == key:
-            return user
+    matches = [u for u in users_list() if _norm_name(u["name"]) == key]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        exact = " ".join(str(name or "").split())
+        same = [u for u in matches if " ".join(str(u["name"]).split()) == exact]
+        if len(same) == 1:
+            return same[0]
     return None
 
 
@@ -3741,7 +3895,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         "code": ("ok", "Code modifié."),
         "removed": ("ok", "Personne retirée."),
         "ename": ("err", "Le nom ne peut pas être vide."),
-        "ecode": ("err", "Le code doit être de 4 à 6 chiffres."),
+        "ecode": ("err", "Le code doit être de 3 à 6 chiffres."),
         "edupname": ("err", "Ce nom existe déjà."),
         "edupcode": ("err", "Ce code est déjà utilisé par quelqu'un d'autre."),
         "enouser": ("err", "Personne trouvée avec ce nom."),
@@ -3756,14 +3910,18 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
     err = users_error()
     if err:
         warn = (
-            '<p class="warn"><b>Non enregistré dans Drive :</b> ' + html.escape(err)
+            '<p class="warn"><b>Non enregistré :</b> ' + html.escape(err)
             + '. Les changements restent en mémoire et seront perdus au redémarrage.<br>'
-            + '<span dir="rtl">ما تسجلش فـ Drive: التبديلات كاينين غير فالذاكرة '
+            + '<span dir="rtl">ما تسجلش لا فـ Drive لا فـ الملف المحلي: التبديلات كاينين غير فالذاكرة '
             + 'وغادي يضيعو من بعد إعادة التشغيل.</span></p>'
         )
-    elif users_saved() and users_source() == "drive":
-        warn = ('<p class="ok2">Liste enregistrée dans Drive : <code>'
-                + html.escape(USERS_FILE_NAME) + '</code></p>')
+    elif users_saved():
+        if users_source() == "drive":
+            where, target = "Drive", USERS_FILE_NAME
+        else:
+            where, target = "le fichier local", users_path()
+        warn = ('<p class="ok2">Liste enregistrée dans ' + html.escape(where) + ' : <code>'
+                + html.escape(target) + '</code></p>')
 
     people = []
     for user in users_list():
@@ -3775,7 +3933,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
             + '<form method="post" action="/staff/code">'
             + '<input type="hidden" name="name" value="' + uname + '">'
             + '<input class="codeinput" name="code" type="text" inputmode="numeric" '
-            + 'pattern="[0-9]{4,6}" maxlength="6" placeholder="Nouveau code" required>'
+            + 'pattern="[0-9]{3,6}" maxlength="6" placeholder="Nouveau code" required>'
             + '<button class="mini" type="submit">Changer</button></form>'
             + '<form method="post" action="/staff/remove">'
             + '<input type="hidden" name="name" value="' + uname + '">'
@@ -3785,8 +3943,13 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         people.append('<p class="small">Aucune personne.</p>')
 
     src = users_source()
-    src_label = {"drive": "Drive", "USERS_JSON": "USERS_JSON", "ADMIN_CODE": "ADMIN_CODE",
-                 "none": "aucune"}.get(src, src)
+    src_label = {"drive": "Drive", "file": "fichier local", "USERS_JSON": "USERS_JSON",
+                 "ADMIN_CODE": "ADMIN_CODE", "none": "aucune"}.get(src, src)
+    where_html = (
+        "fichier <code>" + html.escape(USERS_FILE_NAME) + "</code> dans le dossier du catalogue."
+        if src == "drive" else
+        "fichier <code>" + html.escape(users_path()) + "</code> sur le serveur."
+    )
     body = (
         flash + warn
         + "<h2>Équipe (" + str(len(users_list())) + ")</h2>"
@@ -3796,13 +3959,13 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "<label for=\"nname\">Nom</label>"
         + "<input id=\"nname\" name=\"name\" type=\"text\" autocapitalize=\"words\" "
         + "spellcheck=\"false\" maxlength=\"40\" required>"
-        + "<label for=\"ncode\">Code (4 à 6 chiffres)</label>"
+        + "<label for=\"ncode\">Code (3 à 6 chiffres)</label>"
         + "<input id=\"ncode\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
-        + "pattern=\"[0-9]{4,6}\" maxlength=\"6\" required>"
+        + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
         + "<label class=\"check\"><input type=\"checkbox\" name=\"admin\" value=\"1\"> Administrateur</label>"
         + "<button type=\"submit\">Ajouter</button></form>"
-        + "<p class=\"note\">Source : <code>" + html.escape(src_label) + "</code> · fichier "
-        + "<code>" + html.escape(USERS_FILE_NAME) + "</code> dans le dossier du catalogue. "
+        + "<p class=\"note\">Source : <code>" + html.escape(src_label) + "</code> · "
+        + where_html + " "
         + "Les codes ne s'affichent que sur cette page.</p>"
         + "<div class=\"links\"><a href=\"/\">Catalogue</a><a href=\"/online\">En ligne</a>"
         + "<a href=\"/logout\">Sortir</a></div>"
@@ -3835,12 +3998,62 @@ def online_page(sess: Dict[str, Any]) -> bytes:
     return _auth_page("En ligne", "En ligne", "", body, support_block(sess))
 
 
+def me_page(sess: Dict[str, Any], msg: str = "") -> bytes:
+    """v38: صفحة «الكود ديالي»: كل واحد كيبدل الكود ديالو هو."""
+    messages = {
+        "code": ("ok", "Code modifié.", "تبدل الكود ديالك."),
+        "ecode": ("err", "Le nouveau code doit être de 3 à 6 chiffres.",
+                  "الكود الجديد خاصو يكون من 3 حتى 6 أرقام."),
+        "ebadcode": ("err", "Le code actuel est incorrect.", "الكود الحالي ماشي هو."),
+        "emismatch": ("err", "Les deux nouveaux codes ne correspondent pas.",
+                      "الكودين الجديدين ما متطابقينش."),
+        "edupcode": ("err", "Ce code est déjà utilisé par quelqu'un d'autre.",
+                     "هاد الكود مستعمل من شي حد آخر."),
+        "enouser": ("err", "Compte introuvable : parlez-en à l'administrateur.",
+                    "ما لقيتش الحساب ديالك: تواصل مع المدير."),
+    }
+    flash = ""
+    if msg in messages:
+        kind, fr, ar = messages[msg]
+        flash = (
+            '<p class="%s">%s<br><span dir="rtl">%s</span></p>'
+            % ("ok" if kind == "ok" else "err", html.escape(fr), html.escape(ar))
+        )
+    admin_links = (
+        "<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>"
+        if sess.get("admin") else ""
+    )
+    body = (
+        flash
+        + "<h2>" + html.escape(str(sess.get("name") or "")) + "</h2>"
+        + "<p class=\"small\">Votre code personnel sert à vous connecter : "
+        + "changez-le ici quand vous voulez.<br>"
+        + "<span dir=\"rtl\">الكود ديالك هو اللي كتدخل بيه للتطبيق: بدلو من هنا وقتما بغيتي.</span></p>"
+        + "<form method=\"post\" action=\"/me/code\" autocomplete=\"off\">"
+        + "<label for=\"cur\">Code actuel</label>"
+        + "<input id=\"cur\" name=\"current\" type=\"password\" inputmode=\"numeric\" "
+        + "autocomplete=\"current-password\" maxlength=\"12\" required>"
+        + "<label for=\"new1\">Nouveau code (3 à 6 chiffres)</label>"
+        + "<input id=\"new1\" name=\"new1\" type=\"password\" inputmode=\"numeric\" "
+        + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
+        + "<label for=\"new2\">Confirmer le nouveau code</label>"
+        + "<input id=\"new2\" name=\"new2\" type=\"password\" inputmode=\"numeric\" "
+        + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
+        + "<button type=\"submit\">Changer le code</button></form>"
+        + "<p class=\"note\">Après le changement, connectez-vous avec le nouveau code.<br>"
+        + "<span dir=\"rtl\">من بعد التبديل، الدخول كيولي بالكود الجديد.</span></p>"
+        + "<div class=\"links\"><a href=\"/\">Catalogue</a>" + admin_links
+        + "<a href=\"/logout\">Sortir</a></div>"
+    )
+    return _auth_page("Mon code", "Mon code", "", body, support_block(sess))
+
+
 def who_chip(sess: Optional[Dict[str, Any]]) -> str:
     """شريط صغير في رأس الصفحة: الاسم، وصفة المدير، وروابط الخروج."""
     if not sess:
         return ""
     badge = "<span class=\"wbadge\">Admin</span>" if sess.get("admin") else ""
-    links = "<a href=\"/logout\">Sortir</a>"
+    links = "<a href=\"/me\">الكود ديالي</a><a href=\"/logout\">Sortir</a>"
     if sess.get("admin"):
         links = "<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>" + links
     return (
@@ -5316,6 +5529,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if path in ("/staff/add", "/staff/code", "/staff/remove"):
             self._handle_staff(path)
             return
+        if path == "/me/code":
+            self._handle_me()
+            return
         self.close_connection = True
         self._send(
             b'{"error":"not found"}',
@@ -5371,6 +5587,25 @@ class CatalogHandler(BaseHTTPRequestHandler):
             err = users_remove(form.get("name", ""))
             msg = err or "removed"
         self._redirect("/staff?m=" + quote(msg, safe=""))
+
+    def _handle_me(self) -> None:
+        """v38: الكود ديالي. الاسم دائما من الجلسة - لا يمكن بدل كود شي حد آخر."""
+        sess = session_of(self)
+        if not sess or not self._same_origin():
+            self._send(
+                forbidden_page("Connectez-vous d'abord."),
+                "text/html; charset=utf-8",
+                True,
+                cache="no-store",
+                status=403,
+            )
+            return
+        form = self._form()
+        if form.get("new1", "") != form.get("new2", ""):
+            self._redirect("/me?m=emismatch")
+            return
+        err = users_change_own_code(sess["name"], form.get("current", ""), form.get("new1", ""))
+        self._redirect("/me?m=" + quote(err or "code", safe=""))
 
     def _handle_login(self) -> None:
         try:
@@ -5489,6 +5724,17 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._send(online_page(sess), "text/html; charset=utf-8", send_body, cache="no-store")
+                return
+            if path == "/me":
+                if not sess:
+                    self._redirect("/login")
+                    return
+                self._send(
+                    me_page(sess, (query.get("m") or [""])[0]),
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                )
                 return
 
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
