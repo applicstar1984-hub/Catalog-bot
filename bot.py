@@ -5,6 +5,7 @@
 # v38: الاسم فـ الدخول بلا نقط ولا شرطات ولا مسافات (والاسم المكرر كيفشل)، صفحة «الكود ديالي» (/me)، الكود من 3 أرقام.
 # v39: حفظ لائحة المستخدمين فـ ملف محلي (USERS_PATH) كبديل لـ Drive، كتابة ذرية، وكيتقرا قبل USERS_JSON.
 # v40: قبول Origin: null (تطبيق WebView) فـ /me/code و /staff/* — كان كيرجع Accès refusé.
+# v41: رابط «الكود ديالي» والصفحة وليو «Changer le code» بالفرنسية.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -4046,7 +4047,7 @@ def me_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "<div class=\"links\"><a href=\"/\">Catalogue</a>" + admin_links
         + "<a href=\"/logout\">Sortir</a></div>"
     )
-    return _auth_page("Mon code", "Mon code", "", body, support_block(sess))
+    return _auth_page("Changer le code", "Changer le code", "", body, support_block(sess))
 
 
 def who_chip(sess: Optional[Dict[str, Any]]) -> str:
@@ -4054,7 +4055,7 @@ def who_chip(sess: Optional[Dict[str, Any]]) -> str:
     if not sess:
         return ""
     badge = "<span class=\"wbadge\">Admin</span>" if sess.get("admin") else ""
-    links = "<a href=\"/me\">الكود ديالي</a><a href=\"/logout\">Sortir</a>"
+    links = "<a href=\"/me\">Changer le code</a><a href=\"/logout\">Sortir</a>"
     if sess.get("admin"):
         links = "<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>" + links
     return (
