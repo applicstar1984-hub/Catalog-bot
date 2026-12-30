@@ -12,6 +12,8 @@
 #      والأقسام الفردية كتربح على «all» فـ الخادم، باش ما يبقاش تناقض.
 # v44: حجب ملفات بعينها: المدير كيخبي ملف من الكتالوج، وكيبان غير ليه هو
 #      (بعلامة «masqué»). كيتخبى من اللوائح، البحث، جواب الـ AI، والرابط المباشر.
+# v45: صفحة Équipe: خانة بحث فـ الراس كتصفي اللائحة كيما كتكتب (الاسم ولا الكود)،
+#      مع عدّاد «X sur N». كل فورم كيصيفط الاسم المخفي، إذن التصفية ما كتخلطش.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -4146,6 +4148,10 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .secgrid{max-width:100%}
 .person form.secform{display:block;flex:1 1 100%;margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0}
 .seck.all{margin:0 0 8px}
+.teamsearch{margin:0 0 2px}
+.teamsearch input{height:44px;font-size:15px}
+.teamcount{font-size:12px;color:var(--muted);margin:7px 2px 0}
+.person[hidden]{display:none!important}
 .hrow{display:flex;align-items:center;gap:10px;border-top:1px solid #e2e8f0;padding:9px 0;font-size:13.5px}
 .hrow form{margin:0;flex:0 0 auto}
 .hrow .small{margin-top:2px}
@@ -4258,7 +4264,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         badge = "<span class=\"badge\">Admin</span>" if user.get("admin") else ""
         uname = html.escape(user["name"])
         people.append(
-            '<div class="person"><div class="pname">' + uname + badge
+            '<div class="person" data-q="' + html.escape(user["name"] + " " + str(user["code"])) + '"><div class="pname">' + uname + badge
             + ' <code>' + html.escape(str(user["code"])) + '</code></div>'
             + '<form method="post" action="/staff/code">'
             + '<input type="hidden" name="name" value="' + uname + '">'
@@ -4279,6 +4285,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
             )
             + '</div>'
         )
+    n_people = len(users_list())
     if not people:
         people.append('<p class="small">Aucune personne.</p>')
 
@@ -4292,8 +4299,11 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
     )
     body = (
         flash + warn
-        + "<h2>Équipe (" + str(len(users_list())) + ")</h2>"
-        + "".join(people)
+        + "<h2>Équipe (" + str(n_people) + ")</h2>"
+        + (TEAM_SEARCH_HTML.replace("__N__", str(n_people)) if n_people else "")
+        + '<div id="teamList">' + "".join(people) + '</div>'
+        + ('<p class="small" id="teamEmpty" hidden>Aucun nom ne correspond.</p>' if n_people else "")
+        + (TEAM_SEARCH_JS if n_people else "")
         + hidden_block()
         + "<h2 style=\"margin-top:24px\">Ajouter une personne</h2>"
         + "<form method=\"post\" action=\"/staff/add\" class=\"secform\">"
@@ -4314,6 +4324,56 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + SECTIONS_JS
     )
     return _auth_page("Équipe", "Équipe", "", body, support_block(sess))
+
+# v45: خانة البحث فـ راس صفحة Équipe. كتصفي بلا ما تعاود تحمل الصفحة،
+# وكتمس غير العرض: قيم الفورمات (name المخفي) ما كتبدلش.
+TEAM_SEARCH_HTML = """
+<div class="teamsearch">
+  <input id="teamq" type="search" inputmode="search" autocomplete="off" autocorrect="off"
+         spellcheck="false" placeholder="Chercher un nom ou un matricule…" aria-label="Chercher une personne">
+  <div class="teamcount" id="teamcount">__N__ sur __N__</div>
+</div>
+"""
+
+TEAM_SEARCH_JS = """
+<script>
+(function(){
+  "use strict";
+  var q = document.getElementById("teamq");
+  var list = document.getElementById("teamList");
+  var count = document.getElementById("teamcount");
+  var empty = document.getElementById("teamEmpty");
+  if (!q || !list || !count){ return; }
+  var rows = list.querySelectorAll(".person");
+  var total = rows.length;
+  var i;
+  function norm(s){
+    return String(s == null ? "" : s)
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase().replace(/[.\-_'\u2019`]/g, "")
+      .replace(/\s+/g, " ").trim();
+  }
+  for (i = 0; i < rows.length; i++){
+    rows[i].setAttribute("data-q", norm(rows[i].getAttribute("data-q") || ""));
+  }
+  function apply(){
+    var needle = norm(q.value);
+    var shown = 0;
+    for (var j = 0; j < rows.length; j++){
+      var hit = !needle || rows[j].getAttribute("data-q").indexOf(needle) !== -1;
+      rows[j].hidden = !hit;
+      if (hit){ shown++; }
+    }
+    count.textContent = shown + " sur " + total;
+    if (empty){ empty.hidden = shown !== 0; }
+  }
+  q.addEventListener("input", apply);
+  q.addEventListener("search", apply);
+  apply();
+})();
+</script>
+"""
+
 
 # v43: كيخلي الفورم ديال كل شخص متناسق: «Toutes les sections» و الصناديق الفردية
 # ما كيتصيفطوش متناقضين. كل فورم بوحدو، إذن تسجيل واحد ما كيمسش الآخرين.
