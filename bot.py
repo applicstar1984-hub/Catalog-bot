@@ -14,6 +14,8 @@
 #      (بعلامة «masqué»). كيتخبى من اللوائح، البحث، جواب الـ AI، والرابط المباشر.
 # v45: صفحة Équipe: خانة بحث فـ الراس كتصفي اللائحة كيما كتكتب (الاسم ولا الكود)،
 #      مع عدّاد «X sur N». كل فورم كيصيفط الاسم المخفي، إذن التصفية ما كتخلطش.
+# v46: تحميل ملفات تلغرام بحساب الخدمة (_fetch_cached عبر _sa_download) قبل الرابط العمومي،
+#      حيت الروابط العمومية تسدات فـ Drive. وإلا رجع للطريقة القديمة كاحتياط.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -698,12 +700,52 @@ DOC_CACHE_BYTES = 64 * 1024 * 1024
 FILE_ID_CACHE: Dict[str, str] = {}
 
 
+def _sa_fetch(fid: str, ext: str, max_bytes: int = MAX_FILE_BYTES) -> Tuple[Optional[bytes], str]:
+    """تحميل ملف Drive بحساب الخدمة (بلا رابط عمومي). يرجع (البيانات، رسالة الخطأ)."""
+    try:
+        resp = _sa_download(fid, ext)
+    except Exception as exc:  # noqa: BLE001
+        return None, "SA: %s: %s" % (type(exc).__name__, str(exc)[:80])
+    try:
+        length = (resp.headers.get("content-length") or "").strip()
+        if length.isdigit() and int(length) > max_bytes:
+            return None, "الحجم %d ميغا أكبر من حد تلغرام" % (int(length) // (1024 * 1024))
+        buf = bytearray()
+        for chunk in resp.iter_content(256 * 1024):
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > max_bytes:
+                return None, "الحجم أكبر من حد تلغرام"
+        if not buf:
+            return None, "الملف فارغ"
+        return bytes(buf), ""
+    except Exception as exc:  # noqa: BLE001
+        return None, "SA: %s: %s" % (type(exc).__name__, str(exc)[:80])
+    finally:
+        try:
+            resp.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def _fetch_cached(doc: Dict[str, Any]) -> Tuple[Optional[bytes], str]:
-    """تحميل مع ذاكرة مؤقتة صغيرة حتى لا ننزل نفس الملف مرتين."""
+    """تحميل مع ذاكرة مؤقتة صغيرة حتى لا ننزل نفس الملف مرتين.
+
+    v46: الأول بحساب الخدمة (Drive ولا ماشي عمومي)، ومن بعد الطريقة العمومية كاحتياط.
+    """
     url = str(doc.get("url"))
     if url in DOC_CACHE:
         return DOC_CACHE[url], ""
-    data, error = download_bytes(url)
+    data = None
+    error = "تعذر التحميل"
+    fid = drive_file_id(url)
+    if fid and _sa_on():
+        data, error = _sa_fetch(fid, doc_extension(doc))
+        if data is None:
+            log.warning("Drive SA: تعذر تحميل %s (%s) - سأستعمل التحميل العمومي", doc.get("title"), error)
+    if data is None:
+        data, error = download_bytes(url)
     if data is not None:
         if sum(len(v) for v in DOC_CACHE.values()) + len(data) > DOC_CACHE_BYTES:
             DOC_CACHE.clear()
