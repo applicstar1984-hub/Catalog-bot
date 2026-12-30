@@ -16,6 +16,8 @@
 #      مع عدّاد «X sur N». كل فورم كيصيفط الاسم المخفي، إذن التصفية ما كتخلطش.
 # v46: تحميل ملفات تلغرام بحساب الخدمة (_fetch_cached عبر _sa_download) قبل الرابط العمومي،
 #      حيت الروابط العمومية تسدات فـ Drive. وإلا رجع للطريقة القديمة كاحتياط.
+# v47: نقطة تشخيص مؤقتة /diag-<token> باش نشوفو علاش حساب الخدمة ما كيقراش Drive.
+# v48: نفس النقطة ولكن كتجرب حتى سرد الكتالوج وتنزيل ملف، باش نتحققو بلا ما نجربو فـ التيليفون.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -3264,6 +3266,7 @@ LOGIN_WINDOW = 600
 
 PUBLIC_PATHS = {
     "/login",
+    "/diag-k7m2x9zq",
     "/logout",
     "/healthz",
     "/health",
@@ -4930,6 +4933,60 @@ def _sa_list(folder_id: str) -> List[Dict[str, str]]:
     return out
 
 
+_DIAG_TOKEN = "k7m2x9zq"
+
+
+def diag_report() -> str:
+    """تقرير تشخيصي مؤقت: هل حساب الخدمة مضبوط، وشنو كيرجع من Drive. بلا أسرار."""
+    out: Dict[str, Any] = {"root": DRIVE_ROOT_ID, "sa_on": _sa_on()}
+    try:
+        info = _sa_info() or {}
+    except Exception:  # noqa: BLE001
+        info = {}
+    out["sa_email"] = str(info.get("client_email") or "")
+    out["sa_project"] = str(info.get("project_id") or "")
+    out["sa_key_len"] = len(str(_env("GOOGLE_SA_JSON") or ""))
+    try:
+        tok = _sa_token()
+        out["token_ok"] = bool(tok)
+        out["token_len"] = len(str(tok or ""))
+    except Exception as exc:  # noqa: BLE001
+        out["token_ok"] = False
+        out["token_error"] = "%s: %s" % (type(exc).__name__, str(exc)[:300])
+    try:
+        items = _sa_list(DRIVE_ROOT_ID)
+        out["sa_list_count"] = len(items)
+        out["sa_list_sample"] = [str(i.get("name") or "") for i in items[:5]]
+    except Exception as exc:  # noqa: BLE001
+        out["sa_list_count"] = -1
+        out["sa_list_error"] = "%s: %s" % (type(exc).__name__, str(exc)[:300])
+        resp = getattr(exc, "response", None)
+        if resp is not None:
+            try:
+                out["sa_list_http"] = _drive_err(resp)
+            except Exception:  # noqa: BLE001
+                pass
+    out["env_present"] = [k for k in ("GOOGLE_SA_JSON", "BOT_TOKEN", "GEMINI_API_KEY", "USERS_JSON", "ADMIN_CODE") if (_env(k) or "").strip()]
+    # اختبار كامل: نفس المسار اللي كيتبعو التطبيق والبوت
+    try:
+        text, kb = drive_keyboard(DRIVE_ROOT_ID)
+        out["catalogue_text"] = " ".join(str(text).split())[:200]
+        out["catalogue_buttons"] = len(getattr(kb, "inline_keyboard", []) or [])
+    except Exception as exc:  # noqa: BLE001
+        out["catalogue_error"] = "%s: %s" % (type(exc).__name__, str(exc)[:300])
+    try:
+        fids = [f for f in list(_DRIVE_FILES.keys())[:1]]
+        if fids:
+            fid = fids[0]
+            data, err = _sa_fetch(fid, str(_DRIVE_FILES.get(fid) or ""), 2 * 1024 * 1024)
+            out["download_test"] = {"id": fid, "bytes": len(data) if data else 0, "note": str(err)[:120]}
+        else:
+            out["download_test"] = {"id": "", "bytes": 0, "note": "لا ملفات في الفهرس"}
+    except Exception as exc:  # noqa: BLE001
+        out["download_test_error"] = "%s: %s" % (type(exc).__name__, str(exc)[:300])
+    return json.dumps(out, ensure_ascii=False, indent=2)
+
+
 _CATALOGUE_OK: Dict[str, bool] = {}
 
 
@@ -6587,6 +6644,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 self._send(icon_png(64), "image/png", send_body, cache="public, max-age=86400")
             elif path in ("/healthz", "/health"):
                 self._send(b"ok", "text/plain; charset=utf-8", send_body, cache="no-store")
+            elif path == "/diag-" + _DIAG_TOKEN:
+                self._send(diag_report().encode("utf-8"), "application/json; charset=utf-8", send_body, cache="no-store")
             else:
                 self._send(
                     b"<!DOCTYPE html><meta charset=utf-8><title>404</title><p>Page introuvable.</p>",
