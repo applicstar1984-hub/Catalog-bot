@@ -18,6 +18,10 @@
 #      حيت الروابط العمومية تسدات فـ Drive. وإلا رجع للطريقة القديمة كاحتياط.
 # v47: نقطة تشخيص مؤقتة /diag-<token> باش نشوفو علاش حساب الخدمة ما كيقراش Drive.
 # v48: نفس النقطة ولكن كتجرب حتى سرد الكتالوج وتنزيل ملف، باش نتحققو بلا ما نجربو فـ التيليفون.
+# v49: قسم Prévention للمدير فقط (ويب + تلغرام): قراءة planning préventif من Excel فـ Drive
+#      (xlsx بالمعيار وحدو)، الأصفر = plan préventif والأخضر = Arrêts (fériés)، مع تواريخ كل أسبوع.
+# v50: Prévention ولّى قسم بحال باقي الأقسام: كيتعطى من صفحة Équipe (خانة Prévention)،
+#      والمدير كيشوفو دائما. اللي عندو القسم كيشوف آلات جميع التقنيين. تلغرام بقى للمدير وحدو.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -64,6 +68,8 @@ import threading
 import time
 import unicodedata
 import warnings
+import xml.etree.ElementTree as ET
+import zipfile
 import zlib
 from array import array
 from collections import Counter, defaultdict
@@ -425,6 +431,7 @@ BTN_STOCK = "📦 Gestion de stock"
 BTN_CONTACT = "تواصل معنا"
 BTN_HELP = "ℹ️ مساعدة"
 BTN_MENU = "Menu Principal"
+BTN_PREV = "🗓️ Prévention"
 STOCK_Q = 20
 
 # أقسام الكتالوج الكبرى في الويب (Préparation الآن، ثم La coupe وFormation).
@@ -439,11 +446,14 @@ SEC_STOCK = "stock"
 SEC_APPS = "apps"
 SEC_SEAL = "seal"
 SEC_SEARCH = "search"
+# v50: Prévention قسم بحال الباقي (كيتعطى من Équipe).
+SEC_PREV = "prevention"
 FEATURE_SECTIONS: List[Tuple[str, str, str]] = [
     (SEC_STOCK, "Gestion de stock", "المخزون"),
     (SEC_APPS, "Applicateur", "الأبليكاتور"),
     (SEC_SEAL, "Accessoires seal", "أكسسوارات السيل"),
     (SEC_SEARCH, "Recherche IA", "البحث بالذكاء الاصطناعي"),
+    (SEC_PREV, "Prévention", "الصيانة الوقائية"),
 ]
 
 
@@ -540,13 +550,19 @@ HEADERS = {
 }
 
 
-def main_menu_keyboard() -> ReplyKeyboardMarkup:
-    """القائمة الرئيسية: Préparation ثم تواصل معنا (تبقى ظاهرة دائما)."""
-    return ReplyKeyboardMarkup(
-        [[KeyboardButton(BTN_CATALOG)], [KeyboardButton(BTN_STOCK)], [KeyboardButton(BTN_CONTACT)]],
-        resize_keyboard=True,
-        is_persistent=True,
-    )
+def main_menu_keyboard(admin: bool = False) -> ReplyKeyboardMarkup:
+    """القائمة الرئيسية: Préparation ثم تواصل معنا (تبقى ظاهرة دائما).
+
+    v49: زر Prévention كيبان غير للمدير.
+    """
+    rows: List[List[KeyboardButton]] = [
+        [KeyboardButton(BTN_CATALOG)],
+        [KeyboardButton(BTN_STOCK)],
+    ]
+    if admin:
+        rows.append([KeyboardButton(BTN_PREV)])
+    rows.append([KeyboardButton(BTN_CONTACT)])
+    return ReplyKeyboardMarkup(rows, resize_keyboard=True, is_persistent=True)
 
 
 def menu_kb(rows: Optional[List[List[InlineKeyboardButton]]] = None) -> InlineKeyboardMarkup:
@@ -891,7 +907,7 @@ async def send_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
     await message.reply_text(
         text or welcome_text(config, store),
         parse_mode=ParseMode.HTML,
-        reply_markup=main_menu_keyboard(),
+        reply_markup=main_menu_keyboard(_tg_admin(update, config)),
     )
 
 
@@ -1720,6 +1736,10 @@ def register_handlers(application: Application) -> None:
     application.add_handler(stock_conv)
     application.add_handler(CommandHandler("myid", myid))
     application.add_handler(CommandHandler("export", export_products))
+    application.add_handler(CommandHandler("prevention", plan_command))
+    application.add_handler(CommandHandler("planning", plan_command))
+    application.add_handler(MessageHandler(filters.Regex(f"^{re.escape(BTN_PREV)}$"), plan_command))
+    application.add_handler(CallbackQueryHandler(plan_callback, pattern=r"^pv:"))
     application.add_handler(contact_conv)
     application.add_handler(add_conv)
     application.add_handler(CommandHandler("delproduct", del_start))
@@ -2451,7 +2471,8 @@ __WHO__
     var big = stack.length === 0;
     foldersEl.className = big ? "grid one" : "grid";
     var cards = (can("stock") ? stockCardHtml() : "") + (can("apps") ? appCardHtml() : "")
-      + (can("seal") ? sealCardHtml() : "") + (SEARCH_READY && can("search") ? searchCardHtml() : "");
+      + (can("seal") ? sealCardHtml() : "") + (SEARCH_READY && can("search") ? searchCardHtml() : "")
+      + (can("prevention") ? preventionCardHtml() : "");
     var fh = big && !q ? cards : "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
@@ -2522,6 +2543,14 @@ __WHO__
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4 9 4v8l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v8"/></svg></span>'
       + '<span style="flex:1 1 auto"><b>Gestion de stock</b>'
       + '<small>\u0627\u0644\u0645\u0631\u062c\u0639\u060c \u0627\u0644\u0648\u0635\u0641\u060c \u0627\u0644\u0628\u0644\u0627\u0635\u0629\u060c \u0627\u0644\u0643\u0645\u064a\u0629</small></span>'
+      + '<span class="fchev">\u203a</span></button>';
+  }
+
+  function preventionCardHtml(){
+    return '<button class="stockcard" type="button" id="openPrevention">'
+      + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 15h8"/></svg></span>'
+      + '<span style="flex:1 1 auto"><b>Prévention</b>'
+      + '<small>الصيانة الوقائية · آلات الأسبوع</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
@@ -3169,6 +3198,7 @@ __WHO__
     if (ev.target.closest("#openApps")){ openApps(); return; }
     if (ev.target.closest("#openSeal")){ openSeal(); return; }
     if (ev.target.closest("#openSearch")){ openSearch(); return; }
+    if (ev.target.closest("#openPrevention")){ location.href = "/prevention"; return; }
     var btn = ev.target.closest("[data-id]");
     if (!btn) return;
     stack.push({id: btn.dataset.id, name: btn.dataset.name});
@@ -3691,8 +3721,12 @@ def hidden_ids() -> set:
         return {str(r.get("id")) for r in (_USERS.get("hidden") or []) if r.get("id")}
 
 
-def is_admin(sess: Optional[Dict[str, Any]]) -> bool:
-    """واش هاد الجلسة ديال المدير؟ (المدير كيشوف الملفات المخفية)."""
+def sess_is_admin(sess: Optional[Dict[str, Any]]) -> bool:
+    """واش هاد الجلسة ديال المدير؟ (المدير كيشوف الملفات المخفية).
+
+    v49: كان سميتها is_admin بحال دالة تلغرام، وكانت كتغلب عليها فـ الاستيراد
+    (الاسم كيتعاود)، وهذا كان كيكسر /help وأوامر المدير فـ تلغرام. دابا سمية بوحدها.
+    """
     return bool(sess and sess.get("admin"))
 
 
@@ -4200,6 +4234,20 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .hrow{display:flex;align-items:center;gap:10px;border-top:1px solid #e2e8f0;padding:9px 0;font-size:13.5px}
 .hrow form{margin:0;flex:0 0 auto}
 .hrow .small{margin-top:2px}
+.pvtech{font-size:14.5px;font-weight:800;margin:20px 0 8px;padding-top:12px;border-top:1px solid #e2e8f0;display:flex;align-items:baseline;gap:8px}
+.pvcount{font-size:11.5px;font-weight:700;color:#64748b}
+.pvweek{display:flex;gap:8px;align-items:center;margin:0 0 16px}
+.pvweek select{flex:1 1 auto;min-width:0;height:44px;border-radius:11px;border:1px solid #cbd5e1;padding:0 8px;font-size:14px;background:#fff;color:#0f172a}
+.pvweek a{flex:0 0 auto;padding:10px 13px;border-radius:11px;background:#f1f5f9;border:1px solid #e2e8f0;color:#0f172a;font-weight:800;text-decoration:none;font-size:14px;line-height:1}
+.pvweek a.off{opacity:.3;pointer-events:none}
+.pvweek button.mini{flex:0 0 auto;margin:0}
+.pvscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.pvtable{font-size:11.5px;table-layout:fixed;min-width:100%}
+.pvtable th,.pvtable td{padding:7px 5px;vertical-align:top;word-break:normal;overflow-wrap:break-word}
+.pvtable th{font-size:10.5px;text-transform:none;letter-spacing:0;white-space:nowrap;padding-top:0}
+.pvtable td b{font-size:12.5px}
+.pvtable td:first-child,.pvtable td:first-child b{font-size:11px}
+.pvnow{display:inline-block;font-size:10.5px;font-weight:800;color:#0369a1;background:#e0f2fe;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:middle}
 """
 
 
@@ -4583,7 +4631,11 @@ def who_chip(sess: Optional[Dict[str, Any]]) -> str:
     badge = "<span class=\"wbadge\">Admin</span>" if sess.get("admin") else ""
     links = "<a href=\"/me\">Changer le code</a><a href=\"/logout\">Sortir</a>"
     if sess.get("admin"):
-        links = "<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>" + links
+        links = ("<a href=\"/staff\">Équipe</a>"
+                 "<a href=\"/online\">En ligne</a>") + links
+    # v50: رابط Prévention للي عندو القسم (المدير دائما).
+    if can_use(sess, SEC_PREV):
+        links = "<a href=\"/prevention\">Prévention</a>" + links
     return (
         "<div class=\"who\"><span class=\"wname\">" + html.escape(sess["name"]) + "</span>"
         + badge + links + "</div>"
@@ -4691,6 +4743,518 @@ def support_block(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
         '<span aria-hidden="true" style="display:flex"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.9 9.9 0 0 1-3.9-.8L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg></span> Un problème ? · <span dir="rtl">مشكل؟</span></a>'
     )
 
+
+# ---------------------------------------------------------------------------
+# v49: Prévention - planning préventif (Excel فـ Drive). v50: قسم بحال الباقي (المدير دائما).
+# قراءة xlsx بالمعيار وحدو (zipfile + ElementTree): بلا openpyxl وبلا أي حزمة جديدة.
+# الأصفر = Plan préventif، الأخضر = Arrêts (jours fériés). الكاش ساعة، وآخر قراءة ناجحة كتبقى.
+# ---------------------------------------------------------------------------
+PLAN_FILE_ID = (_env("PLAN_FILE_ID") or "1SxH_dZQwdgfS3OZNW0n8hMALX-E520Cj").strip()
+PLAN_URL = "https://drive.google.com/uc?export=download&id=" + PLAN_FILE_ID
+PLAN_TTL = 3600
+PLAN_WEEKS = ["W%02d" % i for i in range(1, 52)]
+PLAN_FIRST_COL, PLAN_LAST_COL = 9, 59          # I..BG (51 أسبوع؛ BH مكررة وكنتجاهلو)
+PLAN_FIRST_ROW = 7
+PLAN_YELLOW = "FFFFFF00"
+PLAN_GREEN = "FF92D050"
+PLAN_MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
+               "août", "septembre", "octobre", "novembre", "décembre"]
+_PLAN_LOCK = threading.Lock()
+_PLAN_CACHE: Dict[str, Any] = {"at": 0.0, "model": None, "error": ""}
+
+
+def _xl_tag(elem: Any) -> str:
+    return str(elem.tag).rsplit("}", 1)[-1]
+
+
+def _xl_children(elem: Any, name: str) -> List[Any]:
+    return [c for c in list(elem) if _xl_tag(c) == name]
+
+
+def _xl_text(elem: Any) -> str:
+    """نص الخلية من <t> ولا <v> (بلا أي تنسيق)."""
+    parts: List[str] = []
+    for node in elem.iter():
+        if _xl_tag(node) == "t" and node.text:
+            parts.append(node.text)
+    return "".join(parts)
+
+
+def _xl_col(ref: str) -> int:
+    """'AB12' -> 28"""
+    num = 0
+    for ch in ref:
+        if ch.isalpha():
+            num = num * 26 + (ord(ch.upper()) - 64)
+        else:
+            break
+    return num
+
+
+def _xl_row(ref: str) -> int:
+    digits = "".join(ch for ch in ref if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+def _xl_shared_strings(zf: Any) -> List[str]:
+    if "xl/sharedStrings.xml" not in zf.namelist():
+        return []
+    root = ET.fromstring(zf.read("xl/sharedStrings.xml"))
+    return [_xl_text(si) for si in root if _xl_tag(si) == "si"]
+
+
+def _xl_fills(zf: Any) -> List[Optional[str]]:
+    """لائحة fills (fgColor rgb)، ومنها جدول الأنماط: رقم النمط -> اللون."""
+    if "xl/styles.xml" not in zf.namelist():
+        return []
+    root = ET.fromstring(zf.read("xl/styles.xml"))
+    fills: List[Optional[str]] = []
+    for node in root:
+        if _xl_tag(node) != "fills":
+            continue
+        for fill in node:
+            color: Optional[str] = None
+            for pat in fill:
+                if _xl_tag(pat) != "patternFill":
+                    continue
+                for sub in pat:
+                    if _xl_tag(sub) == "fgColor":
+                        color = sub.get("rgb") or None
+            fills.append(color.upper() if color else None)
+    styles: List[Optional[str]] = []
+    for node in root:
+        if _xl_tag(node) != "cellXfs":
+            continue
+        for xf in node:
+            idx = xf.get("fillId") or ""
+            styles.append(fills[int(idx)] if idx.isdigit() and int(idx) < len(fills) else None)
+    return styles
+
+
+def _xl_number(raw: str) -> Any:
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return str(raw).strip()
+    return int(val) if val.is_integer() else val
+
+
+def _xl_rows(data: bytes) -> Dict[int, Dict[int, Tuple[Any, Optional[str]]]]:
+    """كل أسطر Sheet1: رقم السطر -> {رقم العمود: (القيمة، لون التعبئة)}."""
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        shared = _xl_shared_strings(zf)
+        styles = _xl_fills(zf)
+        sheet = "xl/worksheets/sheet1.xml"
+        if sheet not in zf.namelist():
+            found = sorted(n for n in zf.namelist()
+                           if n.startswith("xl/worksheets/sheet") and n.endswith(".xml"))
+            if not found:
+                raise ValueError("sheet1.xml غير موجود فـ الملف")
+            sheet = found[0]
+        root = ET.fromstring(zf.read(sheet))
+    rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]] = {}
+    for node in root.iter():
+        if _xl_tag(node) != "row":
+            continue
+        row_num = int(node.get("r") or 0)
+        cells: Dict[int, Tuple[Any, Optional[str]]] = {}
+        for cell in _xl_children(node, "c"):
+            ref = cell.get("r") or ""
+            if not ref:
+                continue
+            kind = cell.get("t") or ""
+            value: Any = None
+            if kind == "s":
+                for sub in cell:
+                    if _xl_tag(sub) == "v" and sub.text is not None:
+                        pos = int(sub.text)
+                        value = shared[pos] if 0 <= pos < len(shared) else None
+            elif kind == "inlineStr":
+                value = _xl_text(cell)
+            else:
+                for sub in cell:
+                    if _xl_tag(sub) == "v" and sub.text is not None:
+                        value = sub.text if kind == "str" else _xl_number(sub.text)
+            style = cell.get("s") or ""
+            fill = styles[int(style)] if style.isdigit() and int(style) < len(styles) else None
+            cells[_xl_col(ref)] = (value, fill)
+        if row_num:
+            rows[row_num] = cells
+    return rows
+
+
+def _plan_clean(value: Any) -> Any:
+    """نفس النص كما هو فـ الملف: غير الفراغات فـ الطرفين."""
+    if isinstance(value, str):
+        return value.strip()
+    return value
+
+
+def _plan_text(value: Any) -> str:
+    value = _plan_clean(value)
+    if value is None:
+        return ""
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def _plan_week_label(value: Any) -> str:
+    match = re.match(r"^\s*[Ww]\s*0?(\d{1,2})\s*$", _plan_text(value))
+    if not match:
+        return ""
+    num = int(match.group(1))
+    return "W%02d" % num if 1 <= num <= 51 else ""
+
+
+def parse_plan_xlsx(data: bytes) -> Dict[str, Any]:
+    """يقرأ Sheet1 ويرجع: yellow/green (أسبوع -> لائحة آلات)، السنة، وعدد الأسطر."""
+    rows = _xl_rows(data)
+    year = 0
+    header = rows.get(3) or {}
+    raw_year = _plan_text((header.get(3) or (None, None))[0])
+    match = re.search(r"(20\d{2})", raw_year)
+    if match:
+        year = int(match.group(1))
+    weeks: Dict[int, str] = {}
+    for col, cell in (rows.get(6) or {}).items():
+        if PLAN_FIRST_COL <= col <= PLAN_LAST_COL:
+            label = _plan_week_label(cell[0])
+            if label:
+                weeks[col] = label
+    if len(weeks) < 10:  # احتياط: بلا عناوين نستعمل I..BG
+        weeks = {PLAN_FIRST_COL + i: PLAN_WEEKS[i] for i in range(len(PLAN_WEEKS))}
+    yellow: Dict[str, List[Dict[str, Any]]] = {}
+    green: Dict[str, List[Dict[str, Any]]] = {}
+    machines = 0
+    for row_num in sorted(rows):
+        if row_num < PLAN_FIRST_ROW:
+            continue
+        cells = rows[row_num]
+        no = _plan_clean((cells.get(1) or (None, None))[0])
+        if no is None or _plan_text(no) == "":
+            continue
+        if _plan_text(no).casefold().startswith("no interne"):
+            continue  # سطر العناوين المكرر (67) وأي سطر عنوان
+        machines += 1
+        record = {
+            "no": _plan_text(no),
+            "type": _plan_text((cells.get(2) or (None, None))[0]),
+            "serial": _plan_text((cells.get(5) or (None, None))[0]),
+            "resp": _plan_text((cells.get(6) or (None, None))[0]),
+            "freq": _plan_text((cells.get(8) or (None, None))[0]),
+            "row": row_num,
+        }
+        for col, week in weeks.items():
+            fill = (cells.get(col) or (None, None))[1]
+            if fill == PLAN_YELLOW:
+                yellow.setdefault(week, []).append(dict(record))
+            elif fill == PLAN_GREEN:
+                green.setdefault(week, []).append(dict(record))
+    return {"yellow": yellow, "green": green, "year": year, "rows": machines,
+            "built": int(time.time())}
+
+
+def plan_model(force: bool = False) -> Dict[str, Any]:
+    """الخطة من Drive مع كاش ساعة. أي فشل = آخر قراءة ناجحة كتبقى."""
+    now = time.time()
+    with _PLAN_LOCK:
+        cached = _PLAN_CACHE.get("model")
+        at = float(_PLAN_CACHE.get("at") or 0)
+    if cached and not force and now - at < PLAN_TTL:
+        return cached
+    try:
+        raw, error = download_bytes(PLAN_URL)
+        if not raw:
+            raise RuntimeError(error or "تعذر التحميل من Drive")
+        model = parse_plan_xlsx(raw)
+        if not model["yellow"] and not model["green"]:
+            raise RuntimeError("الملف بلا أسطر ملونة")
+    except Exception as exc:  # noqa: BLE001 - الصفحة ما كتسقطش
+        message = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+        log.warning("Prévention: تعذر قراءة planning (%s) - آخر قراءة ناجحة كتبقى.", message)
+        with _PLAN_LOCK:
+            _PLAN_CACHE["error"] = message
+            fallback = _PLAN_CACHE.get("model")
+        if fallback:
+            return fallback
+        return {"yellow": {}, "green": {}, "year": 0, "rows": 0, "built": 0, "error": message}
+    with _PLAN_LOCK:
+        _PLAN_CACHE["model"] = model
+        _PLAN_CACHE["at"] = time.time()
+        _PLAN_CACHE["error"] = ""
+    log.info("Prévention: planning مقروء (%d سطر، %d أسبوع)", model["rows"], len(model["yellow"]))
+    return model
+
+
+def plan_year(model: Dict[str, Any]) -> int:
+    year = int(model.get("year") or 0)
+    if 2000 <= year <= 2100:
+        return year
+    return support_now().year
+
+
+def plan_current_week() -> str:
+    """رقم الأسبوع ISO ديال اليوم بتوقيت المغرب، داخل W01..W51 وإلا ''."""
+    try:
+        week = int(support_now().isocalendar()[1])
+    except Exception:  # noqa: BLE001
+        return ""
+    return "W%02d" % week if 1 <= week <= 51 else ""
+
+
+def plan_week_days(week: str, year: int) -> Tuple[Any, Any]:
+    """(الاثنين، السبت) ديال الأسبوع ISO. الأحد ما كيتحسبش (كيما طلب)."""
+    from datetime import date, timedelta
+
+    try:
+        num = int(str(week)[1:])
+    except (TypeError, ValueError):
+        num = 1
+    num = min(max(num, 1), 53)
+    jan4 = date(year, 1, 4)
+    monday = jan4 - timedelta(days=jan4.isoweekday() - 1) + timedelta(weeks=num - 1)
+    return monday, monday + timedelta(days=5)
+
+
+def plan_week_range(week: str, year: int) -> str:
+    """«4 - 9 janvier 2027» (من الاثنين إلى السبت)."""
+    try:
+        start, end = plan_week_days(week, year)
+    except Exception:  # noqa: BLE001
+        return ""
+    if start.month == end.month:
+        return "%d - %d %s %d" % (start.day, end.day, PLAN_MONTHS[start.month - 1], start.year)
+    return "%d %s - %d %s %d" % (start.day, PLAN_MONTHS[start.month - 1],
+                                 end.day, PLAN_MONTHS[end.month - 1], end.year)
+
+
+
+
+def _plan_machine_cells(machine: Dict[str, Any]) -> str:
+    return (
+        "<tr><td><b>" + html.escape(str(machine.get("no") or "")) + "</b></td>"
+        "<td>" + html.escape(str(machine.get("type") or "")) + "</td>"
+        "<td>" + html.escape(str(machine.get("serial") or "")) + "</td>"
+        "<td>" + html.escape(str(machine.get("freq") or "")) + "</td></tr>"
+    )
+
+def _plan_table(machines: List[Dict[str, Any]]) -> str:
+    return (
+        '<div class="pvscroll"><table class="pvtable">'
+        '<colgroup><col style="width:20%"><col style="width:32%"><col style="width:26%">'
+        '<col style="width:22%"></colgroup>'
+        "<thead><tr><th>N°</th><th>Type</th><th>N° série</th><th>Fréq.</th>"
+        "</tr></thead><tbody>"
+        + "".join(_plan_machine_cells(m) for m in machines)
+        + "</tbody></table></div>"
+    )
+
+
+def _plan_groups(model: Dict[str, Any], week: str) -> List[Tuple[str, List[Dict[str, Any]]]]:
+    """[(اسم المسؤول، آلاته)] فـ الأسبوع: الأصفر أولا ثم الأخضر.
+
+    اللون كيحدد التقني (الأصفر = واحد، الأخضر = الآخر)، والاسم من العمود F كما هو.
+    """
+    out: List[Tuple[str, List[Dict[str, Any]]]] = []
+    for key in ("yellow", "green"):
+        machines = list((model.get(key) or {}).get(week) or [])
+        if not machines:
+            continue
+        order: List[str] = []
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for machine in machines:
+            name = str(machine.get("resp") or "").strip() or "-"
+            if name not in buckets:
+                buckets[name] = []
+                order.append(name)
+            buckets[name].append(machine)
+        for name in order:
+            out.append((name, buckets[name]))
+    return out
+
+def _plan_groups(model: Dict[str, Any], week: str) -> List[Tuple[str, List[Dict[str, Any]]]]:
+    """[(اسم المسؤول، آلاته)] فـ الأسبوع: الأصفر أولا ثم الأخضر.
+
+    اللون كيحدد التقني (الأصفر = واحد، الأخضر = الآخر)، والاسم من العمود F كما هو.
+    """
+    out: List[Tuple[str, List[Dict[str, Any]]]] = []
+    for key in ("yellow", "green"):
+        machines = list((model.get(key) or {}).get(week) or [])
+        if not machines:
+            continue
+        order: List[str] = []
+        buckets: Dict[str, List[Dict[str, Any]]] = {}
+        for machine in machines:
+            name = str(machine.get("resp") or "").strip() or "-"
+            if name not in buckets:
+                buckets[name] = []
+                order.append(name)
+            buckets[name].append(machine)
+        for name in order:
+            out.append((name, buckets[name]))
+    return out
+
+def prevention_page(sess: Dict[str, Any], week: str = "") -> bytes:
+    """صفحة Prévention (المدير + اللي عندو القسم): الأسبوع الحالي أولا، تواريخ الاثنين-السبت،
+
+    وآلات كل تقني (كلشي، ماشي غير آلات صاحب الجلسة).
+    """
+    model = plan_model()
+    year = plan_year(model)
+    current = plan_current_week()
+    week = str(week or "").strip().upper()
+    if week not in PLAN_WEEKS:
+        week = current or PLAN_WEEKS[0]
+    idx = PLAN_WEEKS.index(week)
+    groups = _plan_groups(model, week)
+    total = sum(len(items) for _, items in groups)
+    prev_week = PLAN_WEEKS[idx - 1] if idx > 0 else ""
+    next_week = PLAN_WEEKS[idx + 1] if idx < len(PLAN_WEEKS) - 1 else ""
+
+    options = []
+    for item in PLAN_WEEKS:
+        mark = " - semaine en cours" if item == current else ""
+        selected = " selected" if item == week else ""
+        options.append('<option value="' + item + '"' + selected + ">" + item + " - "
+                       + plan_week_range(item, year) + mark + "</option>")
+    prev_link = ('<a href="/prevention?w=' + prev_week + '">‹</a>'
+                 if prev_week else '<a class="off">‹</a>')
+    next_link = ('<a href="/prevention?w=' + next_week + '">›</a>'
+                 if next_week else '<a class="off">›</a>')
+    now_chip = '<span class="pvnow">semaine en cours</span>' if week == current else ""
+    span = plan_week_range(week, year)
+    try:
+        num = str(int(week[1:]))
+    except ValueError:
+        num = week
+
+    blocks = []
+    for name, machines in groups:
+        blocks.append(
+            '<h3 class="pvtech">' + html.escape(name)
+            + '<span class="pvcount">' + str(len(machines)) + " machine"
+            + ("s" if len(machines) != 1 else "") + "</span></h3>"
+            + _plan_table(machines)
+        )
+    if not blocks:
+        blocks.append('<p class="small">Aucune machine prévue cette semaine.</p>')
+
+    when = ""
+    if model.get("built"):
+        when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(model["built"])))
+    warn = ""
+    if model.get("error"):
+        warn = ('<p class="warn"><b>Dernière lecture du fichier impossible :</b> '
+                + html.escape(str(model.get("error"))[:160])
+                + "<br>Les données affichées viennent de la dernière lecture réussie.</p>")
+
+    body = (
+        warn
+        + '<form class="pvweek" method="get" action="/prevention">'
+        + prev_link
+        + '<select name="w" aria-label="Semaine" onchange="this.form.submit()">'
+        + "".join(options) + "</select>"
+        + next_link
+        + '<button class="mini" type="submit">OK</button></form>'
+        + "<h2>Semaine " + html.escape(num) + " · " + html.escape(span) + now_chip + "</h2>"
+        + '<p class="small">' + str(total) + " machine" + ("s" if total != 1 else "")
+        + " prévue" + ("s" if total != 1 else "") + " · par responsable</p>"
+        + "".join(blocks)
+        + '<p class="note">Planning préventif ' + str(year) + " · feuille Sheet1 du fichier Drive"
+        + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
+        + '<div class="links"><a href="/">Catalogue</a>'
+        + ("<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>"
+           if sess.get("admin") else "")
+        + "<a href=\"/logout\">Sortir</a></div>"
+    )
+    return _auth_page("Prévention", "Prévention", "", body, support_block(sess))
+
+def plan_telegram_text(model: Dict[str, Any], week: str) -> str:
+    """جواب تلغرام: الأسبوع + التواريخ، ثم آلات كل مسؤول (الأصفر أولا ثم الأخضر)."""
+    year = plan_year(model)
+    current = plan_current_week()
+    try:
+        num = str(int(str(week)[1:]))
+    except ValueError:
+        num = str(week)
+    head = ("🗓️ <b>Prévention · Semaine " + esc(num) + "</b>\n<i>"
+            + esc(plan_week_range(week, year)) + "</i>")
+    if week == current:
+        head += " <i>(semaine en cours)</i>"
+    lines = [head]
+    groups = _plan_groups(model, week)
+    if not groups:
+        lines += ["", "<i>Aucune machine prévue cette semaine.</i>"]
+    for name, machines in groups:
+        lines += ["", "<b>" + esc(name) + "</b> (" + str(len(machines)) + ")"]
+        for pos, machine in enumerate(machines, 1):
+            detail = " · ".join(x for x in (
+                ("N° " + esc(machine.get("serial"))) if machine.get("serial") else "",
+                esc(machine.get("freq")),
+            ) if x)
+            lines.append("%d. <b>%s</b> — %s%s" % (
+                pos, esc(machine.get("no")), esc(machine.get("type")),
+                ("\n    " + detail) if detail else ""))
+    if model.get("error"):
+        lines += ["", "<i>⚠️ Dernière lecture du fichier impossible : les données sont "
+                      "celles de la dernière lecture réussie.</i>"]
+    text = "\n".join(lines)
+    return text if len(text) <= 3900 else text[:3890] + "\n…"
+
+def plan_telegram_kb(week: str) -> InlineKeyboardMarkup:
+    idx = PLAN_WEEKS.index(week) if week in PLAN_WEEKS else 0
+    nav: List[InlineKeyboardButton] = []
+    if idx > 0:
+        nav.append(InlineKeyboardButton("‹ " + PLAN_WEEKS[idx - 1],
+                                        callback_data="pv:" + PLAN_WEEKS[idx - 1]))
+    if idx < len(PLAN_WEEKS) - 1:
+        nav.append(InlineKeyboardButton(PLAN_WEEKS[idx + 1] + " ›",
+                                        callback_data="pv:" + PLAN_WEEKS[idx + 1]))
+    return menu_kb([nav] if nav else [])
+
+def _tg_admin(update: Update, config: Dict[str, Any]) -> bool:
+    chat = update.effective_chat
+    return bool(chat and chat.id == config.get("admin_chat_id"))
+
+
+async def plan_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """زر/أمر Prévention فـ تلغرام: المدير وحدو."""
+    config = get_config(context)
+    if not _tg_admin(update, config):
+        await deny(update)
+        return
+    week = plan_current_week() or PLAN_WEEKS[0]
+    model = await asyncio.to_thread(plan_model)
+    await update.effective_message.reply_text(
+        plan_telegram_text(model, week),
+        parse_mode=ParseMode.HTML,
+        reply_markup=plan_telegram_kb(week),
+        disable_web_page_preview=True,
+    )
+
+async def plan_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """تنقل بين الأسابيع (pv:Wxx). المدير وحدو."""
+    query = update.callback_query
+    config = get_config(context)
+    if not _tg_admin(update, config):
+        await query.answer("هذا الأمر خاص بالبائع فقط.", show_alert=True)
+        return
+    await query.answer()
+    parts = (query.data or "").split(":")
+    week = parts[1].upper() if len(parts) > 1 else ""
+    if week not in PLAN_WEEKS:
+        week = plan_current_week() or PLAN_WEEKS[0]
+    model = await asyncio.to_thread(plan_model)
+    try:
+        await query.edit_message_text(
+            plan_telegram_text(model, week),
+            parse_mode=ParseMode.HTML,
+            reply_markup=plan_telegram_kb(week),
+            disable_web_page_preview=True,
+        )
+    except BadRequest as exc:
+        log.info("Prévention: تعذر تعديل الرسالة (%s)", exc)
 
 def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
     """الصفحة الواحدة (CSS و JS داخليان، بدون أي CDN أو خط خارجي)."""
@@ -6458,7 +7022,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             query = parse_qs(parts.query)
             sess = session_of(self)
             allowed = sess_allowed(sess)
-            admin = is_admin(sess)
+            admin = sess_is_admin(sess)
             hidden = hidden_ids()
 
             # ---- البوابة: كل شيء خلف الدخول ما عدا صفحة الدخول والملفات التقنية
@@ -6523,6 +7087,24 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._send(online_page(sess), "text/html; charset=utf-8", send_body, cache="no-store")
+                return
+            if path == "/prevention":
+                # v50: المدير دائما، وأي واحد عندو قسم Prévention. الباقي: نفس الرفض بحال /staff.
+                if not (sess and can_use(sess, SEC_PREV)):
+                    self._send(
+                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        "text/html; charset=utf-8",
+                        send_body,
+                        cache="no-store",
+                        status=403,
+                    )
+                    return
+                self._send(
+                    prevention_page(sess, (query.get("w") or [""])[0]),
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                )
                 return
             if path == "/me":
                 if not sess:
