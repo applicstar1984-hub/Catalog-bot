@@ -10,6 +10,8 @@
 #      (الكتالوج، البحث، المخزون، الأبليكاتور، السيل). المدير كيشوف الكل.
 # v43: صفحة Équipe: صناديق الأقسام مرتبطة بـ «Toutes les sections» (JS)،
 #      والأقسام الفردية كتربح على «all» فـ الخادم، باش ما يبقاش تناقض.
+# v44: حجب ملفات بعينها: المدير كيخبي ملف من الكتالوج، وكيبان غير ليه هو
+#      (بعلامة «masqué»). كيتخبى من اللوائح، البحث، جواب الـ AI، والرابط المباشر.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -2226,6 +2228,14 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .fico svg{width:19px;height:19px}
 .fchev{flex:0 0 auto;color:#94a3b8;font-size:16px;line-height:1}
 .doc.col{border-left:3px solid transparent}
+.docwrap{display:flex;gap:6px;align-items:stretch}
+.docwrap .doc{flex:1 1 auto;min-width:0}
+.docwrap.ishidden{opacity:.62}
+.hbtn{flex:0 0 auto;align-self:stretch;margin:0 0 8px;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--muted);font:inherit;font-size:11.5px;font-weight:700;cursor:pointer}
+.hbtn:active{background:var(--accent-soft)}
+.hbtn[disabled]{opacity:.5}
+.hchip{flex:0 0 auto;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;background:#f59e0b22;color:#b45309;white-space:nowrap}
+@media (prefers-color-scheme:dark){.hchip{background:#f59e0b26;color:#fbbf24}}
 
 .fcard small{margin-top:4px}
 .crumb{font-size:11.5px; color:var(--muted); margin:0 2px 12px; word-break:break-word}
@@ -2410,9 +2420,18 @@ __WHO__
     var docHtml = "";
     for (i = 0; i < files.length; i++){
       var fc = typeColor(files[i].ext);
-      docHtml += '<a class="doc col" style="background:var(--card);border:1px solid var(--line);border-left:3px solid ' + fc + ';border-radius:12px;margin-bottom:8px" href="' + esc(files[i].url) + '" target="_blank" rel="noopener noreferrer">'
+      var row = '<a class="doc col" style="background:var(--card);border:1px solid var(--line);border-left:3px solid ' + fc + ';border-radius:12px;margin-bottom:8px" href="' + esc(files[i].url) + '" target="_blank" rel="noopener noreferrer">'
         + '<span class="ext' + extClass(files[i].ext) + '" style="background:' + fc + '1f;color:' + fc + '">' + esc(extLabel(files[i].ext)) + '</span>'
-        + '<span class="dtitle">' + esc(files[i].title) + '</span><span class="go">↗</span></a>';
+        + '<span class="dtitle">' + esc(files[i].title) + '</span>'
+        + (files[i].hidden ? '<span class="hchip">masqué</span>' : '')
+        + '<span class="go">↗</span></a>';
+      if (IS_ADMIN){
+        row = '<div class="docwrap' + (files[i].hidden ? ' ishidden' : '') + '">' + row
+          + '<button class="hbtn" type="button" data-hide="' + esc(files[i].id) + '" data-name="'
+          + esc(files[i].title) + '" data-act="' + (files[i].hidden ? 'show' : 'hide') + '">'
+          + (files[i].hidden ? 'Afficher' : 'Masquer') + '</button></div>';
+      }
+      docHtml += row;
     }
     filesEl.innerHTML = docHtml;
     filesTitle.hidden = !files.length;
@@ -2819,6 +2838,7 @@ __WHO__
   }
 
   var ALLOWED = __ALLOWED__;
+  var IS_ADMIN = __ISADMIN__;
   function can(key){ return !ALLOWED || ALLOWED.indexOf(key) !== -1; }
   var SEARCH_READY = __SEARCHREADY__;
   var ASK_TIMEOUT_MS = 65000, ASK_RETRY_MS = 1500;
@@ -3011,7 +3031,9 @@ __WHO__
       for (i = 0; i < d.results.length; i++){
         r = d.results[i];
         html += '<a class="srow" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">'
-          + '<div class="srowhead"><b dir="auto">' + esc(r.title) + '</b><span class="pgchip">\u0635\u0641\u062d\u0629 ' + esc(r.page) + '</span></div>'
+          + '<div class="srowhead"><b dir="auto">' + esc(r.title) + '</b>'
+          + (r.hidden ? '<span class="hchip">masqué</span>' : '')
+          + '<span class="pgchip">\u0635\u0641\u062d\u0629 ' + esc(r.page) + '</span></div>' 
           + (r.path ? '<div class="spath" dir="auto">' + esc(r.path) + '</div>' : '')
           + '<div class="ssnip" dir="auto">' + highlight(r.snippet, raw) + '</div>'
           + '</a>';
@@ -3074,6 +3096,27 @@ __WHO__
         subEl.textContent = "Hors ligne";
       });
   }
+
+  filesEl.addEventListener("click", function(ev){
+    var hb = ev.target.closest("[data-hide]");
+    if (!hb) return;
+    ev.preventDefault();
+    if (hb.disabled) return;
+    hb.disabled = true;
+    var body = "id=" + encodeURIComponent(hb.dataset.hide)
+      + "&act=" + encodeURIComponent(hb.dataset.act)
+      + "&title=" + encodeURIComponent(hb.dataset.name || "")
+      + "&json=1";
+    fetch("/staff/hide", {method: "POST", body: body, cache: "no-store",
+      headers: {"Content-Type": "application/x-www-form-urlencoded"}})
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        if (!j || !j.ok) throw new Error("refus");
+        delete cache[currentId()];
+        load(currentId());
+      })
+      .catch(function(){ hb.disabled = false; hb.textContent = "Erreur"; });
+  });
 
   foldersEl.addEventListener("click", function(ev){
     if (ev.target.closest("#openStock")){ openStock(); return; }
@@ -3216,7 +3259,10 @@ def users_path() -> str:
         path = str(BASE_DIR / USERS_FILE_NAME)
     _USERS_PATH_CACHE["path"] = path
     return path
-_USERS: Dict[str, Any] = {"list": [], "source": "none", "saved": False, "error": "", "id": ""}
+_USERS: Dict[str, Any] = {"list": [], "source": "none", "saved": False, "error": "", "id": "",
+                          "hidden": []}
+# v44: لائحة عالمية واحدة للملفات المخفية (ماشي لكل شخص).
+_HIDDEN_RE = re.compile(r"^[A-Za-z0-9_-]{10,80}$")
 _USERS_BOOTED = {"done": False}
 _SA_WRITE_SCOPE = "https://www.googleapis.com/auth/drive"
 
@@ -3252,6 +3298,36 @@ def _seed_from_env() -> Tuple[List[Dict[str, Any]], str]:
         admin_name = (_env("ADMIN_NAME") or "Admin")[:40]
         return [{"name": admin_name, "code": admin_code[:12], "admin": True}], "ADMIN_CODE"
     return [], "none"
+
+
+def _clean_hidden(value: Any) -> List[Dict[str, str]]:
+    """v44: لائحة الملفات المخفية [{"id","t","p"}]: بلا تكرار وبمعرّفات صحيحة."""
+    if isinstance(value, dict):
+        value = value.get("files") or value.get("ids") or []
+    if not isinstance(value, list):
+        return []
+    out: List[Dict[str, str]] = []
+    seen = set()
+    for item in value:
+        if isinstance(item, str):
+            item = {"id": item}
+        if not isinstance(item, dict):
+            continue
+        fid = str(item.get("id") or "").strip()
+        if not _HIDDEN_RE.match(fid) or fid in seen:
+            continue
+        seen.add(fid)
+        row: Dict[str, str] = {"id": fid}
+        title = " ".join(str(item.get("t") or item.get("title") or "").split())[:120]
+        if title:
+            row["t"] = title
+        path = " ".join(str(item.get("p") or item.get("path") or "").split())[:200]
+        if path:
+            row["p"] = path
+        out.append(row)
+        if len(out) >= 5000:
+            break
+    return out
 
 
 def _clean_users(rows: Any) -> List[Dict[str, Any]]:
@@ -3332,14 +3408,27 @@ def drive_users_find() -> Optional[str]:
     return str(files[0].get("id") or "") or None
 
 
-def drive_users_read() -> Tuple[Optional[List[Dict[str, Any]]], str]:
-    """(قائمة، "") عند النجاح، أو (None، سبب) عند الخطأ."""
+def _parse_users_doc(data: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, str]]]:
+    """v44: الملف ولا شي JSON: لائحة قديمة، ولا {"users": [...], "hidden": [...]}."""
+    hidden: Any = []
+    if isinstance(data, dict):
+        hidden = data.get("hidden") or data.get("fichiers_masques") or []
+        data = data.get("users") or data.get("staff") or []
+    return _clean_users(data), _clean_hidden(hidden)
+
+
+def _users_doc(rows: List[Dict[str, Any]], hidden: List[Dict[str, str]]) -> Dict[str, Any]:
+    return {"users": rows, "hidden": hidden}
+
+
+def drive_users_read() -> Tuple[Optional[List[Dict[str, Any]]], List[Dict[str, str]], str]:
+    """(قائمة، مخفيين، "") عند النجاح، أو (None، []، سبب) عند الخطأ."""
     if not _sa_on():
-        return None, "GOOGLE_SA_JSON غير مضبوط"
+        return None, [], "GOOGLE_SA_JSON غير مضبوط"
     try:
         fid = drive_users_find()
         if not fid:
-            return None, "absent"
+            return None, [], "absent"
         resp = requests.get(
             "https://www.googleapis.com/drive/v3/files/" + quote(fid, safe=""),
             params={"alt": "media", "supportsAllDrives": "true"},
@@ -3347,21 +3436,21 @@ def drive_users_read() -> Tuple[Optional[List[Dict[str, Any]]], str]:
             timeout=25,
         )
         if resp.status_code != 200:
-            return None, _drive_err(resp)
+            return None, [], _drive_err(resp)
         data = json.loads(resp.content.decode("utf-8"))
-        rows = _clean_users(data)
-        return rows, ""
+        rows, hidden = _parse_users_doc(data)
+        return rows, hidden, ""
     except requests.RequestException as exc:
-        return None, "réseau · %s" % type(exc).__name__
+        return None, [], "réseau · %s" % type(exc).__name__
     except Exception as exc:  # noqa: BLE001
-        return None, "lecture · %s" % type(exc).__name__
+        return None, [], "lecture · %s" % type(exc).__name__
 
 
-def drive_users_write(rows: List[Dict[str, Any]]) -> str:
-    """يكتب القائمة كاملة في Drive. يرجع "" عند النجاح أو سبب الفشل."""
+def drive_users_write(rows: List[Dict[str, Any]], hidden: Optional[List[Dict[str, str]]] = None) -> str:
+    """يكتب القائمة والملفات المخفية في Drive. يرجع "" عند النجاح أو سبب الفشل."""
     if not _sa_on():
         return "GOOGLE_SA_JSON غير مضبوط"
-    body = json.dumps(rows, ensure_ascii=False, indent=1).encode("utf-8")
+    body = json.dumps(_users_doc(rows, hidden or []), ensure_ascii=False, indent=1).encode("utf-8")
     token = _sa_token(scope=_SA_WRITE_SCOPE)
     try:
         fid = _USERS.get("id") or drive_users_find()
@@ -3409,30 +3498,30 @@ def drive_users_write(rows: List[Dict[str, Any]]) -> str:
         return "écriture · %s" % type(exc).__name__
 
 
-def users_file_read() -> Tuple[Optional[List[Dict[str, Any]]], str]:
-    """(قائمة، "") أو (None، سبب). «absent» إذا ما كانش الملف."""
+def users_file_read() -> Tuple[Optional[List[Dict[str, Any]]], List[Dict[str, str]], str]:
+    """(قائمة، مخفيين، "") أو (None، []، سبب). «absent» إذا ما كانش الملف."""
     path = users_path()
     try:
         with open(path, "rb") as fh:
             raw = fh.read()
     except FileNotFoundError:
-        return None, "absent"
+        return None, [], "absent"
     except OSError as exc:
-        return None, "lecture · %s" % type(exc).__name__
+        return None, [], "lecture · %s" % type(exc).__name__
     try:
         data = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
-        return None, "json"
-    rows = _clean_users(data)
+        return None, [], "json"
+    rows, hidden = _parse_users_doc(data)
     if not rows:
-        return None, "vide"
-    return rows, ""
+        return None, hidden, "vide"
+    return rows, hidden, ""
 
 
-def users_file_write(rows: List[Dict[str, Any]]) -> str:
+def users_file_write(rows: List[Dict[str, Any]], hidden: Optional[List[Dict[str, str]]] = None) -> str:
     """يكتب القائمة فـ الملف المحلي بكتابة ذرية (ملف مؤقت ثم os.replace). يرجع "" أو السبب."""
     path = users_path()
-    body = json.dumps(rows, ensure_ascii=False, indent=1)
+    body = json.dumps(_users_doc(rows, hidden or []), ensure_ascii=False, indent=1)
     tmp = path + ".tmp"
     with _USERS_FILE_LOCK:
         try:
@@ -3459,14 +3548,15 @@ def users_save() -> bool:
     v39: الفشل فـ بجوج ما كيسقطش التطبيق: نكمل فـ الذاكرة مع تحذير فـ /staff.
     """
     rows = [dict(u) for u in _USERS["list"]]
-    drive_err = drive_users_write(rows) if _sa_on() else "Drive غير مضبوط"
+    hidden = [dict(h) for h in (_USERS.get("hidden") or [])]
+    drive_err = drive_users_write(rows, hidden) if _sa_on() else "Drive غير مضبوط"
     if not drive_err:
         with _USERS_LOCK:
             _USERS["saved"] = True
             _USERS["error"] = ""
             _USERS["source"] = "drive"
         return True
-    file_err = users_file_write(rows)
+    file_err = users_file_write(rows, hidden)
     if not file_err:
         with _USERS_LOCK:
             _USERS["saved"] = True
@@ -3492,25 +3582,27 @@ def users_load() -> None:
     اللائحة اللي بدل فيها المدير من /staff.
     """
     path = users_path()
-    rows, drive_err = drive_users_read()
+    rows, hidden, drive_err = drive_users_read()
     if rows:
         with _USERS_LOCK:
-            _USERS.update({"list": rows, "source": "drive", "saved": True, "error": ""})
-        log.info("تسجيل الدخول: %d مستخدم من Drive (%s).", len(rows), USERS_FILE_NAME)
+            _USERS.update({"list": rows, "hidden": hidden, "source": "drive", "saved": True, "error": ""})
+        log.info("تسجيل الدخول: %d مستخدم من Drive (%s) و%s ملف مخفي.",
+                 len(rows), USERS_FILE_NAME, len(hidden))
         return
     if drive_err:
         log.info("Drive للمستخدمين غير متاح (%s).", drive_err)
-    local, file_err = users_file_read()
+    local, hidden, file_err = users_file_read()
     if local:
         with _USERS_LOCK:
-            _USERS.update({"list": local, "source": "file", "saved": True, "error": ""})
-        log.info("تسجيل الدخول: %d مستخدم من الملف المحلي (%s).", len(local), path)
+            _USERS.update({"list": local, "hidden": hidden, "source": "file", "saved": True, "error": ""})
+        log.info("تسجيل الدخول: %d مستخدم من الملف المحلي (%s) و%s ملف مخفي.",
+                 len(local), path, len(hidden))
         return
     if file_err and file_err != "absent":
         log.warning("تعذر قراءة الملف المحلي %s (%s).", path, file_err)
     seed, source = _seed_from_env()
     with _USERS_LOCK:
-        _USERS.update({"list": seed, "source": source, "saved": False, "error": ""})
+        _USERS.update({"list": seed, "hidden": [], "source": source, "saved": False, "error": ""})
     if seed:
         if users_save():
             log.info("تسجيل الدخول: %d مستخدم من %s، وحفظتهم فـ %s (%s).",
@@ -3519,7 +3611,7 @@ def users_load() -> None:
             log.warning("تسجيل الدخول: %d مستخدم من %s، فـ الذاكرة فقط (لا Drive لا ملف).",
                         len(seed), source)
         return
-    _USERS.update({"list": [], "source": "none", "saved": False})
+    _USERS.update({"list": [], "hidden": [], "source": "none", "saved": False})
     log.warning(
         "تسجيل الدخول غير مفعّل: لا Drive، لا ملف محلي (%s)، لا USERS_JSON، لا ADMIN_CODE. "
         "الكتالوج مفتوح للجميع كما كان.",
@@ -3538,6 +3630,46 @@ def users_boot() -> None:
 def users_list() -> List[Dict[str, Any]]:
     with _USERS_LOCK:
         return [dict(u) for u in _USERS["list"]]
+
+
+def hidden_list() -> List[Dict[str, str]]:
+    """لائحة الملفات المخفية (نسخة)."""
+    with _USERS_LOCK:
+        return [dict(r) for r in (_USERS.get("hidden") or [])]
+
+
+def hidden_ids() -> set:
+    """مجموعة معرّفات الملفات المخفية."""
+    with _USERS_LOCK:
+        return {str(r.get("id")) for r in (_USERS.get("hidden") or []) if r.get("id")}
+
+
+def is_admin(sess: Optional[Dict[str, Any]]) -> bool:
+    """واش هاد الجلسة ديال المدير؟ (المدير كيشوف الملفات المخفية)."""
+    return bool(sess and sess.get("admin"))
+
+
+def hidden_set(fid: str, hide: bool, title: str = "", path: str = "") -> str:
+    """v44: كيخبي ملف ولا كيرجعو. كيتسجل مع لائحة المستخدمين (نفس الملف)."""
+    fid = str(fid or "").strip()
+    if not _HIDDEN_RE.match(fid):
+        return "ebadfile"
+    with _USERS_LOCK:
+        rows = [dict(r) for r in (_USERS.get("hidden") or []) if r.get("id") != fid]
+        if hide:
+            row: Dict[str, str] = {"id": fid}
+            t = " ".join(str(title or "").split())[:120]
+            if t:
+                row["t"] = t
+            p = " ".join(str(path or "").split())[:200]
+            if p:
+                row["p"] = p
+            rows.insert(0, row)
+        _USERS["hidden"] = rows[:5000]
+        total = len(_USERS["hidden"])
+    users_save()
+    log.info("staff: %s ملف (%d مخفي دابا).", "خبيت" if hide else "بينت", total)
+    return ""
 
 
 def users_source() -> str:
@@ -3889,15 +4021,25 @@ def _listing_allowed(folder_id: str, allowed: Optional[List[str]]) -> bool:
     return _section_ok(section, allowed)
 
 
-def filter_listing(payload: Dict[str, Any], folder_id: str, allowed: Optional[List[str]]) -> Dict[str, Any]:
-    """كيبين غير المجلدات المسموحة. فـ الجذر حتى الملفات كتختفي (منها _users.json)."""
-    if allowed is None:
-        return payload
-    if folder_id != DRIVE_ROOT_ID:
-        return payload
-    keep = {_sec_key(k) for k in allowed}
+def filter_listing(payload: Dict[str, Any], folder_id: str, allowed: Optional[List[str]],
+                   hidden: Optional[set] = None, admin: bool = False) -> Dict[str, Any]:
+    """كيبين غير المجلدات المسموحة، وكيخبي الملفات المخفية (v44).
+
+    المدير كيشوف الملفات المخفية بعلامة hidden=True، وغيره ما كيشوفهاش أصلا.
+    """
     out = dict(payload)
-    out["folders"] = [f for f in (payload.get("folders") or []) if _sec_key(f.get("name")) in keep]
+    files = payload.get("files") or []
+    if hidden:
+        if admin:
+            out["files"] = [dict(f, hidden=True) if str(f.get("id") or "") in hidden else f for f in files]
+        else:
+            out["files"] = [f for f in files if str(f.get("id") or "") not in hidden]
+    if allowed is None:
+        return out
+    if folder_id != DRIVE_ROOT_ID:
+        return out
+    keep = {_sec_key(k) for k in allowed}
+    out["folders"] = [f for f in (out.get("folders") or []) if _sec_key(f.get("name")) in keep]
     out["files"] = []
     return out
 
@@ -4004,6 +4146,9 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .secgrid{max-width:100%}
 .person form.secform{display:block;flex:1 1 100%;margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0}
 .seck.all{margin:0 0 8px}
+.hrow{display:flex;align-items:center;gap:10px;border-top:1px solid #e2e8f0;padding:9px 0;font-size:13.5px}
+.hrow form{margin:0;flex:0 0 auto}
+.hrow .small{margin-top:2px}
 """
 
 
@@ -4081,6 +4226,9 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         "enouser": ("err", "Personne trouvée avec ce nom."),
         "elastadmin": ("err", "Impossible : c'est le dernier administrateur."),
         "sections": ("ok", "Sections enregistrées."),
+        "hidden": ("ok", "Fichier masqué."),
+        "shown": ("ok", "Fichier affiché à nouveau."),
+        "ebadfile": ("err", "Fichier inconnu."),
     }
     flash = ""
     if msg in messages:
@@ -4146,6 +4294,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         flash + warn
         + "<h2>Équipe (" + str(len(users_list())) + ")</h2>"
         + "".join(people)
+        + hidden_block()
         + "<h2 style=\"margin-top:24px\">Ajouter une personne</h2>"
         + "<form method=\"post\" action=\"/staff/add\" class=\"secform\">"
         + "<label for=\"nname\">Nom</label>"
@@ -4195,6 +4344,32 @@ SECTIONS_JS = """
 })();
 </script>
 """
+
+
+def hidden_block() -> str:
+    """v44: لائحة الملفات المخفية فـ /staff، مع زر لإرجاع كل واحد."""
+    rows = hidden_list()
+    if not rows:
+        return ""
+    items = []
+    for row in rows[:300]:
+        fid = html.escape(row["id"])
+        label = html.escape(row.get("t") or row["id"])
+        path = row.get("p") or ""
+        items.append(
+            '<div class="hrow"><div style="flex:1 1 auto;min-width:0"><b style="word-break:break-word">'
+            + label + '</b>'
+            + (('<div class="small" style="word-break:break-word">' + html.escape(path) + '</div>') if path else '')
+            + '</div><form method="post" action="/staff/hide">'
+            + '<input type="hidden" name="id" value="' + fid + '">'
+            + '<input type="hidden" name="act" value="show">'
+            + '<button class="mini" type="submit">Afficher</button></form></div>'
+        )
+    return (
+        '<h2 style="margin-top:24px">Fichiers masqués (' + str(len(rows)) + ')</h2>'
+        '<p class="small">Invisibles pour tout le monde sauf vous.</p>'
+        + "".join(items)
+    )
 
 
 def sections_boxes(current: Any, rows: List[Tuple[str, str, str]]) -> str:
@@ -4427,6 +4602,7 @@ def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
         .replace("__WHO__", who_chip(user))
         .replace("__SUPPORT__", support_block(user, path))
         .replace("__ALLOWED__", allowed_js)
+        .replace("__ISADMIN__", "true" if (user and user.get("admin")) else "false")
         .replace("__SEARCHREADY__", "true" if search_available() else "false")
         .encode("utf-8")
     )
@@ -5484,26 +5660,31 @@ def _path_section(path: Any) -> str:
     return parts[0] if parts else ""
 
 
-def _hit_allowed(hit: Dict[str, Any], allowed: Optional[List[str]]) -> bool:
-    """واش نتيجة البحث داخلة فـ قسم مسموح؟"""
+def _hit_allowed(hit: Dict[str, Any], allowed: Optional[List[str]],
+                 hidden: Optional[set] = None) -> bool:
+    """واش نتيجة البحث داخلة فـ قسم مسموح وماشي ملف مخفي؟"""
+    f = hit.get("file") or {}
+    if hidden and str(f.get("id") or "") in hidden:
+        return False
     if allowed is None:
         return True
-    return _section_ok(_path_section((hit.get("file") or {}).get("p")), allowed)
+    return _section_ok(_path_section(f.get("p")), allowed)
 
 
 def _search_allowed(index: Any, query: str, limit: int, allowed: Optional[List[str]],
-                    snippet_width: int = 190) -> List[Dict[str, Any]]:
-    """بحث عادي، ومن بعد كنحيّد الأقسام الممنوعة قبل ما نوصلو للواجهة أو لـ Gemini."""
+                    snippet_width: int = 190, hidden: Optional[set] = None) -> List[Dict[str, Any]]:
+    """بحث عادي، ومن بعد كنحيّد الأقسام الممنوعة والملفات المخفية قبل الواجهة أو Gemini."""
     ask = limit
-    if allowed is not None:
+    if allowed is not None or hidden:
         ask = min(40, max(limit, limit * 4))
     hits = index.search(query, ask, snippet_width=snippet_width)
-    if allowed is not None:
-        hits = [h for h in hits if _hit_allowed(h, allowed)][:limit]
+    if allowed is not None or hidden:
+        hits = [h for h in hits if _hit_allowed(h, allowed, hidden)][:limit]
     return hits
 
 
-def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = None) -> Dict[str, Any]:
+def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = None,
+                   hidden: Optional[set] = None, admin: bool = False) -> Dict[str, Any]:
     """نتائج البحث كنص JSON جاهز للواجهة."""
     q = " ".join(str(query or "").split())[:200]
     payload: Dict[str, Any] = {"ready": search_available(), "ai": ai_enabled(), "q": q,
@@ -5516,8 +5697,9 @@ def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = N
         payload["error"] = _SRCH_STATE.get("error") or "unavailable"
         return payload
     want = max(1, min(int(limit or 20), 40))
+    drop = None if admin else hidden
     try:
-        hits = _search_allowed(index, q, want, allowed)
+        hits = _search_allowed(index, q, want, allowed, hidden=drop)
     except Exception as exc:  # noqa: BLE001
         log.warning("خطأ في البحث «%s»: %s", q, exc)
         payload["error"] = "search_failed"
@@ -5526,7 +5708,7 @@ def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = N
         q2, used = glossary_expand(q)
         if used:
             try:
-                more = _search_allowed(index, q2, want, allowed)
+                more = _search_allowed(index, q2, want, allowed, hidden=drop)
             except Exception:  # noqa: BLE001
                 more = []
             if more:
@@ -5535,16 +5717,17 @@ def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = N
                 payload["expanded_q"] = q2
     for hit in hits:
         f = hit["file"]
-        payload["results"].append(
-            {
-                "id": f["id"],
-                "title": f["t"],
-                "path": f.get("p") or "",
-                "page": hit["page"],
-                "url": _file_url(f["id"], f["t"], hit["page"]),
-                "snippet": hit["snippet"],
-            }
-        )
+        item = {
+            "id": f["id"],
+            "title": f["t"],
+            "path": f.get("p") or "",
+            "page": hit["page"],
+            "url": _file_url(f["id"], f["t"], hit["page"]),
+            "snippet": hit["snippet"],
+        }
+        if admin and hidden and str(f.get("id") or "") in hidden:
+            item["hidden"] = True
+        payload["results"].append(item)
     payload["count"] = len(payload["results"])
     return payload
 
@@ -5679,7 +5862,8 @@ def _ask_results(hits: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]
     ]
 
 
-def ask_payload(question: str, allowed: Optional[List[str]] = None) -> Dict[str, Any]:
+def ask_payload(question: str, allowed: Optional[List[str]] = None,
+                hidden: Optional[set] = None) -> Dict[str, Any]:
     """سؤال للذكاء الاصطناعي مبني على نتائج البحث فقط."""
     q = " ".join(str(question or "").split())[:300]
     out: Dict[str, Any] = {"ok": False, "q": q, "answer": "", "sources": [], "ai": ai_enabled()}
@@ -5694,7 +5878,7 @@ def ask_payload(question: str, allowed: Optional[List[str]] = None) -> Dict[str,
         out["error"] = "no_index"
         return out
     try:
-        hits = _search_allowed(index, q, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
+        hits = _search_allowed(index, q, ASK_HITS, allowed, ASK_SNIPPET_WIDTH, hidden=hidden)
     except Exception as exc:  # noqa: BLE001
         log.warning("خطأ في بحث الذكاء الاصطناعي «%s»: %s", q, exc)
         out["error"] = "search_failed"
@@ -5703,7 +5887,7 @@ def ask_payload(question: str, allowed: Optional[List[str]] = None) -> Dict[str,
         q2, used = glossary_expand(q)
         if used:
             try:
-                more = _search_allowed(index, q2, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
+                more = _search_allowed(index, q2, ASK_HITS, allowed, ASK_SNIPPET_WIDTH, hidden=hidden)
             except Exception:  # noqa: BLE001
                 more = []
             if more:
@@ -5716,7 +5900,7 @@ def ask_payload(question: str, allowed: Optional[List[str]] = None) -> Dict[str,
         keywords, kw_err = _gemini_keywords(q)
         if keywords:
             try:
-                kw_hits = _search_allowed(index, keywords, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
+                kw_hits = _search_allowed(index, keywords, ASK_HITS, allowed, ASK_SNIPPET_WIDTH, hidden=hidden)
             except Exception:  # noqa: BLE001
                 kw_hits = []
             if kw_hits:
@@ -5737,7 +5921,7 @@ def ask_payload(question: str, allowed: Optional[List[str]] = None) -> Dict[str,
         keywords, kw_err = _gemini_keywords(q)
         if keywords:
             try:
-                kw_hits = _search_allowed(index, keywords, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
+                kw_hits = _search_allowed(index, keywords, ASK_HITS, allowed, ASK_SNIPPET_WIDTH, hidden=hidden)
             except Exception:  # noqa: BLE001
                 kw_hits = []
     if ASK_REFUSAL.search(answer) and kw_hits:
@@ -5781,7 +5965,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if send_body and body:
             self.wfile.write(body)
 
-    def _send_drive_file(self, path: str, send_body: bool, sess: Optional[Dict[str, Any]] = None) -> None:
+    def _send_drive_file(self, path: str, send_body: bool, sess: Optional[Dict[str, Any]] = None,
+                         hidden: Optional[set] = None) -> None:
         """يمرّر الملف من Drive عبر نطاقنا بالتدفق: بلا شاشة اختيار حساب وبلا انتظار طويل."""
         rest = path[len("/f/"):]
         parts = rest.split("/", 1)
@@ -5790,6 +5975,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
         fname = " ".join(fname.split())[:120] or "document"
         if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
             self._send(b"bad id", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
+            return
+        if hidden and fid in hidden:
+            self._send(b"forbidden", "text/plain; charset=utf-8", send_body, cache="no-store", status=403)
             return
         allowed = sess_allowed(sess)
         if allowed is not None:
@@ -5913,6 +6101,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if path == "/login":
             self._handle_login()
             return
+        if path == "/staff/hide":
+            self._handle_hide()
+            return
         if path in ("/staff/add", "/staff/code", "/staff/remove", "/staff/sections"):
             self._handle_staff(path)
             return
@@ -6007,6 +6198,33 @@ class CatalogHandler(BaseHTTPRequestHandler):
             msg = err or "removed"
         self._redirect("/staff?m=" + quote(msg, safe=""))
 
+    def _handle_hide(self) -> None:
+        """v44: خبي/بين ملف. المدير وحدو. JSON للواجهة، وإلا رد على /staff."""
+        sess = session_of(self)
+        if not (sess and sess.get("admin")) or not self._same_origin():
+            self._send(
+                forbidden_page("Cette page est réservée à l'administrateur."),
+                "text/html; charset=utf-8",
+                True,
+                cache="no-store",
+                status=403,
+            )
+            return
+        form = self._form_all()
+
+        def one(key: str) -> str:
+            return (form.get(key) or [""])[0]
+
+        act = one("act")
+        err = hidden_set(one("id"), act != "show", one("title"), one("path"))
+        if form.get("json"):
+            body = json.dumps({"ok": not err, "hidden": act != "show", "error": err},
+                              ensure_ascii=False).encode("utf-8")
+            self._send(body, "application/json; charset=utf-8", True, cache="no-store")
+            return
+        msg = err or ("shown" if act == "show" else "hidden")
+        self._redirect("/staff?m=" + quote(msg, safe=""))
+
     def _handle_me(self) -> None:
         """v38: الكود ديالي. الاسم دائما من الجلسة - لا يمكن بدل كود شي حد آخر."""
         sess = session_of(self)
@@ -6081,6 +6299,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
             query = parse_qs(parts.query)
             sess = session_of(self)
             allowed = sess_allowed(sess)
+            admin = is_admin(sess)
+            hidden = hidden_ids()
 
             # ---- البوابة: كل شيء خلف الدخول ما عدا صفحة الدخول والملفات التقنية
             if auth_enabled() and path not in PUBLIC_PATHS and not sess:
@@ -6160,7 +6380,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(sess, path), "text/html; charset=utf-8", send_body, cache="no-cache")
             elif path.startswith("/f/"):
-                self._send_drive_file(path, send_body, sess)
+                self._send_drive_file(path, send_body, sess, None if admin else hidden)
             elif path == "/.well-known/assetlinks.json":
                 self._send(ASSETLINKS_JSON.encode("utf-8"), "application/json", send_body, cache="public, max-age=3600")
             elif path == "/api/seal":
@@ -6186,14 +6406,16 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     limit = int((query.get("limit") or ["20"])[0])
                 except ValueError:
                     limit = 20
-                body = json.dumps(search_payload(q, limit, allowed), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(search_payload(q, limit, allowed, hidden, admin),
+                                  ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/ask":
                 if not can_use(sess, SEC_SEARCH):
                     self._send(b'{"ok":false,"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
                     return
                 q = (query.get("q") or [""])[0]
-                body = json.dumps(ask_payload(q, allowed), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(ask_payload(q, allowed, None if admin else hidden),
+                                  ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/stock":
                 if not can_use(sess, SEC_STOCK):
@@ -6219,7 +6441,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     log.warning("Drive: تعذر تحضير المجلد %s: %s", folder_id, exc)
                     self._send(b'{"error":"unavailable"}', "application/json; charset=utf-8", send_body, cache="no-store", status=502)
                     return
-                body = json.dumps(filter_listing(payload, folder_id, allowed), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(filter_listing(payload, folder_id, allowed, hidden, admin),
+                                  ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/catalog":
                 body = json.dumps(filter_catalog(catalog_payload(), allowed), ensure_ascii=False).encode("utf-8")
