@@ -8,6 +8,8 @@
 # v41: رابط «الكود ديالي» والصفحة وليو «Changer le code» بالفرنسية.
 # v42: صلاحيات الأقسام لكل شخص: كل واحد كيشوف غير الأقسام المسموحة ليه
 #      (الكتالوج، البحث، المخزون، الأبليكاتور، السيل). المدير كيشوف الكل.
+# v43: صفحة Équipe: صناديق الأقسام مرتبطة بـ «Toutes les sections» (JS)،
+#      والأقسام الفردية كتربح على «all» فـ الخادم، باش ما يبقاش تناقض.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -4145,7 +4147,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "<h2>Équipe (" + str(len(users_list())) + ")</h2>"
         + "".join(people)
         + "<h2 style=\"margin-top:24px\">Ajouter une personne</h2>"
-        + "<form method=\"post\" action=\"/staff/add\">"
+        + "<form method=\"post\" action=\"/staff/add\" class=\"secform\">"
         + "<label for=\"nname\">Nom</label>"
         + "<input id=\"nname\" name=\"name\" type=\"text\" autocapitalize=\"words\" "
         + "spellcheck=\"false\" maxlength=\"40\" required>"
@@ -4160,8 +4162,40 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "Les codes ne s'affichent que sur cette page.</p>"
         + "<div class=\"links\"><a href=\"/\">Catalogue</a><a href=\"/online\">En ligne</a>"
         + "<a href=\"/logout\">Sortir</a></div>"
+        + SECTIONS_JS
     )
     return _auth_page("Équipe", "Équipe", "", body, support_block(sess))
+
+# v43: كيخلي الفورم ديال كل شخص متناسق: «Toutes les sections» و الصناديق الفردية
+# ما كيتصيفطوش متناقضين. كل فورم بوحدو، إذن تسجيل واحد ما كيمسش الآخرين.
+SECTIONS_JS = """
+<script>
+(function(){
+  "use strict";
+  function wire(form){
+    var all = form.querySelector('input[name="all"]');
+    var boxes = form.querySelectorAll('input[name="s"]');
+    var i;
+    if (!all){ return; }
+    all.addEventListener("change", function(){
+      for (i = 0; i < boxes.length; i++){ boxes[i].checked = all.checked; }
+    });
+    for (i = 0; i < boxes.length; i++){
+      boxes[i].addEventListener("change", function(){
+        if (!this.checked && all.checked){ all.checked = false; }
+      });
+    }
+    form.addEventListener("submit", function(){
+      if (!all.checked){ return; }
+      for (var j = 0; j < boxes.length; j++){ boxes[j].disabled = true; }
+    });
+  }
+  var forms = document.querySelectorAll("form.secform");
+  for (var k = 0; k < forms.length; k++){ wire(forms[k]); }
+})();
+</script>
+"""
+
 
 def sections_boxes(current: Any, rows: List[Tuple[str, str, str]]) -> str:
     """v42: صناديق الأقسام. current=None يعني «كل الأقسام» (كلشي معلم)."""
@@ -5951,9 +5985,13 @@ class CatalogHandler(BaseHTTPRequestHandler):
             return (form.get(key) or [""])[0]
 
         def picked() -> Optional[List[str]]:
+            """v43: الأقسام الفردية كتربح. «all» غير ملي ما كاين حتى قسم فردي."""
+            keys = form.get("s") or []
+            if keys:
+                return keys
             if form.get("all"):
                 return None
-            return form.get("s") or []
+            return []
 
         if path == "/staff/add":
             err = users_add(one("name"), one("code"), bool(form.get("admin")), picked())
