@@ -4746,11 +4746,21 @@ def support_block(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
 
 # ---------------------------------------------------------------------------
 # v49: Prévention - planning préventif (Excel فـ Drive). v50: قسم بحال الباقي (المدير دائما).
+# v51: الملف كيتقلب بالاسم فـ المجلد، حيت ملي كيتبدل الملف كيتبدل الـ id.
 # قراءة xlsx بالمعيار وحدو (zipfile + ElementTree): بلا openpyxl وبلا أي حزمة جديدة.
 # الأصفر = Plan préventif، الأخضر = Arrêts (jours fériés). الكاش ساعة، وآخر قراءة ناجحة كتبقى.
 # ---------------------------------------------------------------------------
+# متغيرات البيئة (كلهم اختياريين):
+#   PLAN_FILE_ID   = الـ id المعروف ديال الملف. كيتجرب أولا، وإلا ما بقاش كاين كندوزو للاسم.
+#   PLAN_FILE_NAME = اسم الملف فـ Drive. ملي كيبدل الملف (رفع جديد + مسح القديم) كيتبدل الـ id،
+#                    فالاسم هو اللي كيرجع يلقاه. المقارنة بلا حساسية للحالة وبلا فراغات زايدة.
+#   PLAN_FOLDER_ID = المجلد اللي فيه الملف (كيتقرا غير ملي يفشل الـ id).
+# ---------------------------------------------------------------------------
 PLAN_FILE_ID = (_env("PLAN_FILE_ID") or "1SxH_dZQwdgfS3OZNW0n8hMALX-E520Cj").strip()
-PLAN_URL = "https://drive.google.com/uc?export=download&id=" + PLAN_FILE_ID
+PLAN_FILE_NAME = (_env("PLAN_FILE_NAME")
+                  or "Plan annuel de maintenance préventive des équipements pour la zone Lead Prep 2027.xlsx").strip()
+PLAN_FOLDER_ID = (_env("PLAN_FOLDER_ID") or "1yIKr0Uh8Wv2mnB4BOOyPTGKk5PWhsXH3").strip()
+PLAN_URL = "https://drive.google.com/uc?export=download&id=" + PLAN_FILE_ID  # احتياط/توافق
 PLAN_TTL = 3600
 PLAN_WEEKS = ["W%02d" % i for i in range(1, 52)]
 PLAN_FIRST_COL, PLAN_LAST_COL = 9, 59          # I..BG (51 أسبوع؛ BH مكررة وكنتجاهلو)
@@ -4955,23 +4965,81 @@ def parse_plan_xlsx(data: bytes) -> Dict[str, Any]:
             "built": int(time.time())}
 
 
+def plan_file_url(file_id: str) -> str:
+    """رابط التحميل المباشر ديال ملف Drive بالـ id."""
+    return "https://drive.google.com/uc?export=download&id=" + str(file_id or "").strip()
+
+
+def plan_name_key(name: Any) -> str:
+    """اسم الملف للمقارنة: بلا فراغات زايدة، بلا حساسية للحالة."""
+    return " ".join(str(name or "").split()).casefold()
+
+
+def plan_name_urls() -> List[str]:
+    """ملفات المجلد اللي عندهم نفس اسم الخطة (كيستعمل غير ملي الـ id المعروف ما بقاش)."""
+    try:
+        items = _drive_list_raw(PLAN_FOLDER_ID)
+    except Exception as exc:  # noqa: BLE001 - نرجع للخطأ ديال الـ id
+        log.warning("Prévention: تعذرت قراءة مجلد الخطة %s (%s)", PLAN_FOLDER_ID, exc)
+        return []
+    want = plan_name_key(PLAN_FILE_NAME)
+    hits = [it for it in items if it.get("id") and plan_name_key(it.get("name")) == want]
+    if len(hits) > 1:  # بزاف بنفس الاسم: الأحدث تعديلا أولا (إلا كانت الصفحة كتعطينا التاريخ)
+        hits.sort(key=lambda it: str(it.get("modified") or ""), reverse=True)
+    urls: List[str] = []
+    for item in hits:
+        url = plan_file_url(item["id"])
+        if url not in urls:
+            urls.append(url)
+    if hits:
+        log.info("Prévention: الملف تلقى بالاسم (%d) - %s", len(hits), hits[0]["id"])
+    return urls
+
+
+def plan_fetch(url: str) -> Dict[str, Any]:
+    """تحميل + قراءة الخطة من رابط واحد. أي مشكل = استثناء."""
+    raw, error = download_bytes(url)
+    if not raw:
+        raise RuntimeError(error or "تعذر التحميل من Drive")
+    model = parse_plan_xlsx(raw)
+    if not model["yellow"] and not model["green"]:
+        raise RuntimeError("الملف بلا أسطر ملونة")
+    return model
+
+
 def plan_model(force: bool = False) -> Dict[str, Any]:
-    """الخطة من Drive مع كاش ساعة. أي فشل = آخر قراءة ناجحة كتبقى."""
+    """الخطة من Drive مع كاش ساعة. أي فشل = آخر قراءة ناجحة كتبقى.
+
+    الأول الـ id المعروف (PLAN_FILE_ID)، وإلا فشل كنقلبو على نفس الاسم فـ المجلد،
+    حيت كل مرة كيعاود يرفع الملف كيتبدل الـ id.
+    """
     now = time.time()
     with _PLAN_LOCK:
         cached = _PLAN_CACHE.get("model")
         at = float(_PLAN_CACHE.get("at") or 0)
     if cached and not force and now - at < PLAN_TTL:
         return cached
-    try:
-        raw, error = download_bytes(PLAN_URL)
-        if not raw:
-            raise RuntimeError(error or "تعذر التحميل من Drive")
-        model = parse_plan_xlsx(raw)
-        if not model["yellow"] and not model["green"]:
-            raise RuntimeError("الملف بلا أسطر ملونة")
-    except Exception as exc:  # noqa: BLE001 - الصفحة ما كتسقطش
-        message = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+    urls: List[str] = [plan_file_url(PLAN_FILE_ID)] if PLAN_FILE_ID else []
+    errors: List[str] = []
+    model: Optional[Dict[str, Any]] = None
+    for url in urls:  # أولا الـ id المعروف وحدو
+        try:
+            model = plan_fetch(url)
+            break
+        except Exception as exc:  # noqa: BLE001 - الصفحة ما كتسقطش
+            errors.append("%s: %s" % (type(exc).__name__, str(exc)[:120]))
+    if model is None:  # الـ id ما بقاش كاين (ولا الملف تبدل): كنقلبو بالاسم
+        for url in plan_name_urls():
+            if url in urls:
+                continue
+            try:
+                model = plan_fetch(url)
+                log.info("Prévention: استعملت الملف الجديد بالاسم (%s)", url.rsplit("=", 1)[-1])
+                break
+            except Exception as exc:  # noqa: BLE001
+                errors.append("%s: %s" % (type(exc).__name__, str(exc)[:120]))
+    if model is None:
+        message = " | ".join(errors) or "ما تلقيتش ملف الخطة فـ Drive"
         log.warning("Prévention: تعذر قراءة planning (%s) - آخر قراءة ناجحة كتبقى.", message)
         with _PLAN_LOCK:
             _PLAN_CACHE["error"] = message
@@ -5460,7 +5528,7 @@ def _sa_list(folder_id: str) -> List[Dict[str, str]]:
     for _ in range(20):
         params = {
             "q": "'%s' in parents and trashed = false" % folder_id,
-            "fields": "nextPageToken,files(id,name,mimeType,size)",
+            "fields": "nextPageToken,files(id,name,mimeType,size,modifiedTime)",
             "pageSize": "1000",
             "supportsAllDrives": "true",
             "includeItemsFromAllDrives": "true",
@@ -5489,6 +5557,7 @@ def _sa_list(folder_id: str) -> List[Dict[str, str]]:
                     "id": str(item.get("id") or ""),
                     "name": str(item.get("name") or ""),
                     "mime": str(item.get("mimeType") or ""),
+                    "modified": str(item.get("modifiedTime") or ""),
                 }
             )
         page = str(data.get("nextPageToken") or "")
