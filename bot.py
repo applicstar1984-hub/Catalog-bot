@@ -4747,19 +4747,25 @@ def support_block(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
 # ---------------------------------------------------------------------------
 # v49: Prévention - planning préventif (Excel فـ Drive). v50: قسم بحال الباقي (المدير دائما).
 # v51: الملف كيتقلب بالاسم فـ المجلد، حيت ملي كيتبدل الملف كيتبدل الـ id.
+# v52: المجلد هو المصدر الأول: أي جدول (xlsx/xls) فيه كيتقرا، الأحدث تعديلا أولا. الاسم ما بقاش
+#      شرط والـ id بقى غير احتياط، إذن يبدل الملف بأي اسم بلا ما يتبدل والو فـ الكود.
 # قراءة xlsx بالمعيار وحدو (zipfile + ElementTree): بلا openpyxl وبلا أي حزمة جديدة.
 # الأصفر = Plan préventif، الأخضر = Arrêts (jours fériés). الكاش ساعة، وآخر قراءة ناجحة كتبقى.
 # ---------------------------------------------------------------------------
 # متغيرات البيئة (كلهم اختياريين):
-#   PLAN_FILE_ID   = الـ id المعروف ديال الملف. كيتجرب أولا، وإلا ما بقاش كاين كندوزو للاسم.
-#   PLAN_FILE_NAME = اسم الملف فـ Drive. ملي كيبدل الملف (رفع جديد + مسح القديم) كيتبدل الـ id،
-#                    فالاسم هو اللي كيرجع يلقاه. المقارنة بلا حساسية للحالة وبلا فراغات زايدة.
-#   PLAN_FOLDER_ID = المجلد اللي فيه الملف (كيتقرا غير ملي يفشل الـ id).
+#   PLAN_FOLDER_ID = المجلد اللي فيه الملف. هو المصدر الأول: أي جدول داخلو كيتستعمل
+#                    (الأحدث تعديلا أولا)، وباقي الملفات كتتجاهل.
+#   PLAN_FILE_ID   = احتياط: كيتجرب غير ملي المجلد ما كيتقراش ولا ما فيهش جدول.
+#   PLAN_FILE_NAME = بقى غير للتوثيق (اسم الملف الحالي). ما كيتستعملش فـ البحث، فالغلط فيه ما كيضرش.
 # ---------------------------------------------------------------------------
 PLAN_FILE_ID = (_env("PLAN_FILE_ID") or "1SxH_dZQwdgfS3OZNW0n8hMALX-E520Cj").strip()
 PLAN_FILE_NAME = (_env("PLAN_FILE_NAME")
                   or "Plan annuel de maintenance préventive des équipements pour la zone Lead Prep 2027.xlsx").strip()
 PLAN_FOLDER_ID = (_env("PLAN_FOLDER_ID") or "1yIKr0Uh8Wv2mnB4BOOyPTGKk5PWhsXH3").strip()
+PLAN_SHEET_MIMES = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",  # xlsx
+    "application/vnd.ms-excel",                                           # xls
+)
 PLAN_URL = "https://drive.google.com/uc?export=download&id=" + PLAN_FILE_ID  # احتياط/توافق
 PLAN_TTL = 3600
 PLAN_WEEKS = ["W%02d" % i for i in range(1, 52)]
@@ -4970,30 +4976,35 @@ def plan_file_url(file_id: str) -> str:
     return "https://drive.google.com/uc?export=download&id=" + str(file_id or "").strip()
 
 
-def plan_name_key(name: Any) -> str:
-    """اسم الملف للمقارنة: بلا فراغات زايدة، بلا حساسية للحالة."""
-    return " ".join(str(name or "").split()).casefold()
+def plan_is_sheet(item: Dict[str, str]) -> bool:
+    """واش هاد الملف فـ المجلد جدول (xlsx/xls): بالـ mime ولا بامتداد الاسم."""
+    mime = str(item.get("mime") or "").strip().lower()
+    if mime in PLAN_SHEET_MIMES:
+        return True
+    name = str(item.get("name") or "").strip().lower()
+    return name.endswith(".xlsx") or name.endswith(".xls")
 
 
-def plan_name_urls() -> List[str]:
-    """ملفات المجلد اللي عندهم نفس اسم الخطة (كيستعمل غير ملي الـ id المعروف ما بقاش)."""
-    try:
-        items = _drive_list_raw(PLAN_FOLDER_ID)
-    except Exception as exc:  # noqa: BLE001 - نرجع للخطأ ديال الـ id
-        log.warning("Prévention: تعذرت قراءة مجلد الخطة %s (%s)", PLAN_FOLDER_ID, exc)
+def plan_folder_sheets() -> List[Dict[str, str]]:
+    """جداول مجلد الخطة، الأحدث تعديلا أولا.
+
+    المجلد هو المصدر الأول (v52): الاسم ما كيتستعملش فـ التصفية، إذن يبدل الملف بأي اسم
+    كيلقاه. الصفحة العمومية ديال Drive ما كتعطيش تاريخ التعديل، فتمّا كنبداو بآخر ملف فـ اللائحة
+    وكنجربو كل واحد حتى واحد كيتقرا. أي خطأ فـ السرد = استثناء (باش الـ id ياخد بلاصتو).
+    """
+    items = _drive_list_raw(PLAN_FOLDER_ID)
+    sheets = [it for it in items if it.get("id") and plan_is_sheet(it)]
+    if not sheets:
+        log.warning("Prévention: ما كاين حتى جدول فـ المجلد %s (%d ملف)", PLAN_FOLDER_ID, len(items))
         return []
-    want = plan_name_key(PLAN_FILE_NAME)
-    hits = [it for it in items if it.get("id") and plan_name_key(it.get("name")) == want]
-    if len(hits) > 1:  # بزاف بنفس الاسم: الأحدث تعديلا أولا (إلا كانت الصفحة كتعطينا التاريخ)
-        hits.sort(key=lambda it: str(it.get("modified") or ""), reverse=True)
-    urls: List[str] = []
-    for item in hits:
-        url = plan_file_url(item["id"])
-        if url not in urls:
-            urls.append(url)
-    if hits:
-        log.info("Prévention: الملف تلقى بالاسم (%d) - %s", len(hits), hits[0]["id"])
-    return urls
+    if any(str(it.get("modified") or "") for it in sheets):
+        sheets.sort(key=lambda it: str(it.get("modified") or ""), reverse=True)
+    else:  # بلا تاريخ: آخر ملف فـ اللائحة أولا (اللي كيتزاد كيبان فـ الآخر)
+        sheets.reverse()
+    for it in sheets:
+        log.info("Prévention: جدول فـ المجلد - %s (%s) %s", it.get("name"), it.get("id"),
+                 it.get("modified") or "بلا تاريخ")
+    return sheets
 
 
 def plan_fetch(url: str) -> Dict[str, Any]:
@@ -5010,8 +5021,8 @@ def plan_fetch(url: str) -> Dict[str, Any]:
 def plan_model(force: bool = False) -> Dict[str, Any]:
     """الخطة من Drive مع كاش ساعة. أي فشل = آخر قراءة ناجحة كتبقى.
 
-    الأول الـ id المعروف (PLAN_FILE_ID)، وإلا فشل كنقلبو على نفس الاسم فـ المجلد،
-    حيت كل مرة كيعاود يرفع الملف كيتبدل الـ id.
+    الترتيب (v52): مجلد الخطة أولا (أي جدول فيه، الأحدث أولا)، والـ id المعروف احتياط.
+    الاسم ما كيتستعملش، حيت كل مرة كيعاود يرفع الملف كيتبدل الـ id وكيقدر يبدل الاسم.
     """
     now = time.time()
     with _PLAN_LOCK:
@@ -5019,25 +5030,28 @@ def plan_model(force: bool = False) -> Dict[str, Any]:
         at = float(_PLAN_CACHE.get("at") or 0)
     if cached and not force and now - at < PLAN_TTL:
         return cached
-    urls: List[str] = [plan_file_url(PLAN_FILE_ID)] if PLAN_FILE_ID else []
+    urls: List[str] = []  # بالترتيب: المجلد أولا، من بعد الـ id
     errors: List[str] = []
+    try:
+        for item in plan_folder_sheets():
+            url = plan_file_url(item["id"])
+            if url not in urls:
+                urls.append(url)
+    except Exception as exc:  # noqa: BLE001 - مندوزو للاحتياط
+        errors.append("dossier: %s: %s" % (type(exc).__name__, str(exc)[:120]))
+        log.warning("Prévention: تعذرت قراءة مجلد الخطة %s (%s) - سأستعمل الـ id", PLAN_FOLDER_ID, exc)
+    if PLAN_FILE_ID:
+        fallback_url = plan_file_url(PLAN_FILE_ID)
+        if fallback_url not in urls:
+            urls.append(fallback_url)
     model: Optional[Dict[str, Any]] = None
-    for url in urls:  # أولا الـ id المعروف وحدو
+    for url in urls:  # كنجربو كل واحد حتى واحد كيتقرا
         try:
             model = plan_fetch(url)
+            log.info("Prévention: استعملت الملف %s", url.rsplit("=", 1)[-1])
             break
         except Exception as exc:  # noqa: BLE001 - الصفحة ما كتسقطش
             errors.append("%s: %s" % (type(exc).__name__, str(exc)[:120]))
-    if model is None:  # الـ id ما بقاش كاين (ولا الملف تبدل): كنقلبو بالاسم
-        for url in plan_name_urls():
-            if url in urls:
-                continue
-            try:
-                model = plan_fetch(url)
-                log.info("Prévention: استعملت الملف الجديد بالاسم (%s)", url.rsplit("=", 1)[-1])
-                break
-            except Exception as exc:  # noqa: BLE001
-                errors.append("%s: %s" % (type(exc).__name__, str(exc)[:120]))
     if model is None:
         message = " | ".join(errors) or "ما تلقيتش ملف الخطة فـ Drive"
         log.warning("Prévention: تعذر قراءة planning (%s) - آخر قراءة ناجحة كتبقى.", message)
@@ -5213,9 +5227,13 @@ def prevention_page(sess: Dict[str, Any], week: str = "") -> bytes:
         when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(model["built"])))
     warn = ""
     if model.get("error"):
-        warn = ('<p class="warn"><b>Dernière lecture du fichier impossible :</b> '
-                + html.escape(str(model.get("error"))[:160])
-                + "<br>Les données affichées viennent de la dernière lecture réussie.</p>")
+        # التفاصيل التقنية (الاستثناء، الرابط، كود HTTP) كتبقى فـ السجل وحدو - الصفحة كتعطي جملة وحدة.
+        # إلا كانت آخر قراءة ناجحة محفوظة، البيانات اللي كيبان هي ديالها؛ إلا لا، الصفحة خاوية.
+        has_data = bool(model.get("built")) or bool(model.get("yellow")) or bool(model.get("green"))
+        warn = ('<p class="warn"><b>Le fichier du planning n\'a pas pu être lu.</b><br>'
+                + ("Les données affichées viennent de la dernière lecture réussie.</p>"
+                   if has_data else
+                   "Vérifiez le fichier dans le dossier Drive, puis réessayez.</p>"))
 
     body = (
         warn
