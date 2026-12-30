@@ -6,6 +6,8 @@
 # v39: حفظ لائحة المستخدمين فـ ملف محلي (USERS_PATH) كبديل لـ Drive، كتابة ذرية، وكيتقرا قبل USERS_JSON.
 # v40: قبول Origin: null (تطبيق WebView) فـ /me/code و /staff/* — كان كيرجع Accès refusé.
 # v41: رابط «الكود ديالي» والصفحة وليو «Changer le code» بالفرنسية.
+# v42: صلاحيات الأقسام لكل شخص: كل واحد كيشوف غير الأقسام المسموحة ليه
+#      (الكتالوج، البحث، المخزون، الأبليكاتور، السيل). المدير كيشوف الكل.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
 #      + طبقة ذكاء اصطناعي اختيارية عبر GEMINI_API_KEY.
 """
@@ -419,6 +421,74 @@ STOCK_Q = 20
 # كل آلة تنتمي لقسم عبر المفتاح "section" في products.json، والافتراضي Préparation.
 SECTION_ORDER = ["Préparation", "La coupe", "Formation"]
 SECTION_DEFAULT = BTN_PREP
+
+# v42: صلاحيات الأقسام لكل شخص.
+# مفتاح القسم = اسم مجلد المستوى الأول فـ Drive كما هو (Préparation، La coupe،
+# Formation، وأي مجلد آخر كيبان فـ الجذر)، ولا مفاتيح البطاقات: stock / apps / seal / search.
+SEC_STOCK = "stock"
+SEC_APPS = "apps"
+SEC_SEAL = "seal"
+SEC_SEARCH = "search"
+FEATURE_SECTIONS: List[Tuple[str, str, str]] = [
+    (SEC_STOCK, "Gestion de stock", "المخزون"),
+    (SEC_APPS, "Applicateur", "الأبليكاتور"),
+    (SEC_SEAL, "Accessoires seal", "أكسسوارات السيل"),
+    (SEC_SEARCH, "Recherche IA", "البحث بالذكاء الاصطناعي"),
+]
+
+
+def _sec_key(name: Any) -> str:
+    """مفتاح مقارنة: بلا مسافات زايدة وبلا فرق فـ الحروف الكبيرة."""
+    return " ".join(str(name or "").split()).casefold()
+
+
+def _norm_sections(value: Any) -> Optional[List[str]]:
+    """None = كل الأقسام (سجل قديم قبل ما يحدد المدير). لائحة = هادوك فقط.
+
+    v42: الغياب أو null كيفسرو «الكل»، باش ما يتقفل حتى واحد ملي كيترفع التحديث.
+    """
+    if value is None:
+        return None
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        return None
+    out: List[str] = []
+    seen = set()
+    for item in value:
+        key = " ".join(str(item or "").split())[:60]
+        low = key.casefold()
+        if key and low not in seen:
+            seen.add(low)
+            out.append(key)
+        if len(out) >= 30:
+            break
+    return out
+
+
+def _root_folder_names() -> List[str]:
+    """أسماء مجلدات الجذر فـ Drive (= أقسام الكتالوج). فشل الشبكة = لائحة خاوية."""
+    try:
+        data = drive_children(DRIVE_ROOT_ID)
+    except Exception:  # noqa: BLE001 - /staff ما كيسقطش
+        return []
+    return [str(f.get("name") or "") for f in (data.get("folders") or []) if f.get("name")]
+
+
+def catalog_section_names(extra: Optional[List[str]] = None) -> List[str]:
+    """أسماء أقسام الكتالوج: SECTION_ORDER أولا، ثم أي مجلد آخر فـ الجذر."""
+    names: List[str] = []
+    for name in list(SECTION_ORDER) + list(extra or []):
+        key = _sec_key(name)
+        if key and all(_sec_key(n) != key for n in names):
+            names.append(" ".join(str(name).split()))
+    return names
+
+
+def section_catalog() -> List[Tuple[str, str, str]]:
+    """(المفتاح، الاسم بالفرنسية، الاسم بالعربية) لكل الأقسام: مجلدات + بطاقات."""
+    rows: List[Tuple[str, str, str]] = [(n, n, "") for n in catalog_section_names(_root_folder_names())]
+    return rows + list(FEATURE_SECTIONS)
 
 # أقسام البائع بترتيبه هو (اثنان في السطر). أي قسم جديد يظهر تلقائيا في الآخر.
 CATEGORY_ORDER = [
@@ -2322,7 +2392,9 @@ __WHO__
 
     var big = stack.length === 0;
     foldersEl.className = big ? "grid one" : "grid";
-    var fh = big && !q ? stockCardHtml() + appCardHtml() + sealCardHtml() + (SEARCH_READY ? searchCardHtml() : "") : "";
+    var cards = (can("stock") ? stockCardHtml() : "") + (can("apps") ? appCardHtml() : "")
+      + (can("seal") ? sealCardHtml() : "") + (SEARCH_READY && can("search") ? searchCardHtml() : "");
+    var fh = big && !q ? cards : "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
       fh += '<button class="cat fcard' + (big ? " big" : "") + '" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
@@ -2343,7 +2415,11 @@ __WHO__
     filesEl.innerHTML = docHtml;
     filesTitle.hidden = !files.length;
     if (!folders.length && !files.length){
-      filesEl.innerHTML = '<div class="empty">' + (q ? "Aucun résultat." : "Ce dossier est vide.") + '</div>';
+      var emptyTxt = q ? "Aucun résultat." : "Ce dossier est vide.";
+      if (!q && !stack.length && ALLOWED && !cards){
+        emptyTxt = "Aucune section ne vous est ouverte. Demandez à l'administrateur.";
+      }
+      filesEl.innerHTML = '<div class="empty">' + emptyTxt + '</div>';
       filesTitle.hidden = true;
     }
 
@@ -2740,6 +2816,8 @@ __WHO__
     }
   }
 
+  var ALLOWED = __ALLOWED__;
+  function can(key){ return !ALLOWED || ALLOWED.indexOf(key) !== -1; }
   var SEARCH_READY = __SEARCHREADY__;
   var ASK_TIMEOUT_MS = 65000, ASK_RETRY_MS = 1500;
   var srch = {q: "", data: null, seq: 0, ai: null, aiBusy: false, aiErr: "", auto: false};
@@ -3071,7 +3149,7 @@ __WHO__
   }
 
   load("");
-  if (SEARCH_READY) __searchBoot();
+  if (SEARCH_READY && can("search")) __searchBoot();
   if ("serviceWorker" in navigator){
     window.addEventListener("load", function(){
       navigator.serviceWorker.register("/sw.js", {updateViaCache: "none"})
@@ -3162,7 +3240,8 @@ def _seed_from_env() -> Tuple[List[Dict[str, Any]], str]:
                 if not name or not code:
                     log.warning("USERS_JSON: سطر بلا name أو بلا code - تخطيته.")
                     continue
-                users.append({"name": name[:40], "code": code[:12], "admin": bool(row.get("admin"))})
+                users.append({"name": name[:40], "code": code[:12], "admin": bool(row.get("admin")),
+                              "sections": _norm_sections(row.get("sections"))})
         if users:
             return _clean_users(users), "USERS_JSON"
         log.warning("USERS_JSON فارغ أو غير صالح. كل مستخدم يحتاج name و code.")
@@ -3201,7 +3280,10 @@ def _clean_users(rows: Any) -> List[Dict[str, Any]]:
         seen_names.add(key)
         seen_rows.add((key, code))
         seen_codes.add(code)
-        out.append({"name": name, "code": code, "admin": bool(row.get("admin"))})
+        row_out: Dict[str, Any] = {"name": name, "code": code, "admin": bool(row.get("admin"))}
+        if "sections" in row:
+            row_out["sections"] = _norm_sections(row.get("sections"))
+        out.append(row_out)
     return out
 
 
@@ -3509,14 +3591,15 @@ def _check_new(name: str, code: str, ignore: str = "") -> str:
     return ""
 
 
-def users_add(name: str, code: str, admin: bool) -> str:
+def users_add(name: str, code: str, admin: bool, sections: Optional[List[str]] = None) -> str:
     name = " ".join(str(name or "").split())[:40]
     code = "".join(str(code or "").split())[:12]
     with _USERS_LOCK:
         err = _check_new(name, code)
         if err:
             return err
-        _USERS["list"].append({"name": name, "code": code, "admin": bool(admin)})
+        _USERS["list"].append({"name": name, "code": code, "admin": bool(admin),
+                               "sections": _norm_sections(sections)})
     users_save()
     log.info("staff: أضفت مستخدما%s", " (admin)" if admin else "")
     return ""
@@ -3540,6 +3623,26 @@ def users_set_code(name: str, code: str) -> str:
         target["code"] = code
     users_save()
     log.info("staff: بدلت كود واحد من العمال")
+    return ""
+
+
+def users_set_sections(name: str, sections: Optional[List[str]]) -> str:
+    """v42: أقسام واحد بعينه. None = كل الأقسام، لائحة خاوية = حتى قسم."""
+    keys = _norm_sections(sections)
+    with _USERS_LOCK:
+        target = None
+        for user in _USERS["list"]:
+            if _norm_name(user["name"]) == _norm_name(name):
+                target = user
+                break
+        if target is None:
+            return "enouser"
+        if keys is None:
+            target.pop("sections", None)
+        else:
+            target["sections"] = keys
+    users_save()
+    log.info("staff: بدلت أقسام واحد من العمال (%s).", "الكل" if keys is None else str(len(keys)))
     return ""
 
 
@@ -3725,7 +3828,8 @@ def session_of(handler: Any) -> Optional[Dict[str, Any]]:
         admin = bool(payload.get("a"))
     else:
         admin = bool(user.get("admin"))
-    sess = {"name": name, "admin": admin, "sid": str(payload["s"])}
+    sess = {"name": name, "admin": admin, "sid": str(payload["s"]),
+            "sections": (_norm_sections(user.get("sections")) if user else None)}
     now = time.time()
     with _USERS_LOCK:
         entry = _SESSIONS.get(sess["sid"])
@@ -3743,6 +3847,71 @@ def drop_session(sess: Optional[Dict[str, Any]]) -> None:
         return
     with _USERS_LOCK:
         _SESSIONS.pop(sess.get("sid") or "", None)
+
+
+def sess_allowed(sess: Optional[Dict[str, Any]]) -> Optional[List[str]]:
+    """None = كل الأقسام. لائحة = المسموح فقط. المدير دائما الكل."""
+    if not sess or sess.get("admin"):
+        return None
+    return _norm_sections(sess.get("sections"))
+
+
+def can_use(sess: Optional[Dict[str, Any]], key: str) -> bool:
+    """واش هاد الشخص عندو الحق فـ هاد القسم؟"""
+    allowed = sess_allowed(sess)
+    if allowed is None:
+        return True
+    want = _sec_key(key)
+    return any(_sec_key(k) == want for k in allowed)
+
+
+def _section_ok(section: Optional[str], allowed: Optional[List[str]]) -> bool:
+    if allowed is None:
+        return True
+    if not section:
+        return False
+    want = _sec_key(section)
+    return any(_sec_key(k) == want for k in allowed)
+
+
+def _listing_allowed(folder_id: str, allowed: Optional[List[str]]) -> bool:
+    """واش الشخص يقدر يفتح هاد المجلد؟ (تحت الجذر: قسمه هو اللي كيحكم)."""
+    if allowed is None:
+        return True
+    if folder_id == DRIVE_ROOT_ID:
+        return True
+    section = folder_section(folder_id)
+    if section is None:
+        log.warning("صلاحيات: قسم المجلد %s ما معروفش - سمحت (fail open).", folder_id)
+        return True
+    return _section_ok(section, allowed)
+
+
+def filter_listing(payload: Dict[str, Any], folder_id: str, allowed: Optional[List[str]]) -> Dict[str, Any]:
+    """كيبين غير المجلدات المسموحة. فـ الجذر حتى الملفات كتختفي (منها _users.json)."""
+    if allowed is None:
+        return payload
+    if folder_id != DRIVE_ROOT_ID:
+        return payload
+    keep = {_sec_key(k) for k in allowed}
+    out = dict(payload)
+    out["folders"] = [f for f in (payload.get("folders") or []) if _sec_key(f.get("name")) in keep]
+    out["files"] = []
+    return out
+
+
+def filter_catalog(payload: Dict[str, Any], allowed: Optional[List[str]]) -> Dict[str, Any]:
+    """نفس الشي لـ /api/catalog: غير الآلات والأقسام المسموحة."""
+    if allowed is None:
+        return payload
+    keep = {_sec_key(k) for k in allowed}
+    machines = [m for m in (payload.get("machines") or []) if _sec_key(m.get("section")) in keep]
+    out = dict(payload)
+    out["machines"] = machines
+    out["sections"] = [s for s in (payload.get("sections") or []) if _sec_key(s.get("name")) in keep]
+    out["totalMachines"] = len(machines)
+    out["totalDocs"] = sum(len(m.get("docs") or []) for m in machines)
+    return out
 
 
 def online_now() -> List[Dict[str, Any]]:
@@ -3826,6 +3995,13 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .supwrap{padding:14px 16px 0;text-align:center}
 .supportbtn{display:inline-flex;align-items:center;gap:7px;padding:9px 13px;border-radius:999px;background:#dcfce7;color:#0f766e;font-size:13px;font-weight:700;text-decoration:none;border:1px solid #86efac}
 .supporthours{font-size:12px;color:var(--muted);text-align:center}
+.seclbl{font-size:12px;font-weight:700;color:var(--muted);margin:0 0 5px}
+.secgrid{display:flex;flex-wrap:wrap;gap:8px 14px;margin:0 0 8px}
+.seck{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:#334155;margin:0}
+.secgrid .seck input,.seck input{width:auto;height:auto;margin:0;flex:0 0 auto;min-width:0}
+.secgrid{max-width:100%}
+.person form.secform{display:block;flex:1 1 100%;margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0}
+.seck.all{margin:0 0 8px}
 """
 
 
@@ -3902,6 +4078,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         "edupcode": ("err", "Ce code est déjà utilisé par quelqu'un d'autre."),
         "enouser": ("err", "Personne trouvée avec ce nom."),
         "elastadmin": ("err", "Impossible : c'est le dernier administrateur."),
+        "sections": ("ok", "Sections enregistrées."),
     }
     flash = ""
     if msg in messages:
@@ -3925,6 +4102,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         warn = ('<p class="ok2">Liste enregistrée dans ' + html.escape(where) + ' : <code>'
                 + html.escape(target) + '</code></p>')
 
+    sec_rows = section_catalog()
     people = []
     for user in users_list():
         badge = "<span class=\"badge\">Admin</span>" if user.get("admin") else ""
@@ -3939,7 +4117,17 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
             + '<button class="mini" type="submit">Changer</button></form>'
             + '<form method="post" action="/staff/remove">'
             + '<input type="hidden" name="name" value="' + uname + '">'
-            + '<button class="mini danger" type="submit">Retirer</button></form></div>'
+            + '<button class="mini danger" type="submit">Retirer</button></form>'
+            + (
+                '<div class="secform"><div class="seclbl">Sections visibles :</div>'
+                '<p class="small" style="margin:0">Administrateur : voit toutes les sections.</p></div>'
+                if user.get("admin") else
+                '<form method="post" action="/staff/sections" class="secform">'
+                '<input type="hidden" name="name" value="' + uname + '">'
+                + sections_boxes(user.get("sections"), sec_rows)
+                + '<button class="mini" type="submit">Enregistrer les sections</button></form>'
+            )
+            + '</div>'
         )
     if not people:
         people.append('<p class="small">Aucune personne.</p>')
@@ -3965,6 +4153,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "<input id=\"ncode\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
         + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
         + "<label class=\"check\"><input type=\"checkbox\" name=\"admin\" value=\"1\"> Administrateur</label>"
+        + sections_boxes(None, sec_rows)
         + "<button type=\"submit\">Ajouter</button></form>"
         + "<p class=\"note\">Source : <code>" + html.escape(src_label) + "</code> · "
         + where_html + " "
@@ -3973,6 +4162,29 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "<a href=\"/logout\">Sortir</a></div>"
     )
     return _auth_page("Équipe", "Équipe", "", body, support_block(sess))
+
+def sections_boxes(current: Any, rows: List[Tuple[str, str, str]]) -> str:
+    """v42: صناديق الأقسام. current=None يعني «كل الأقسام» (كلشي معلم)."""
+    keys = _norm_sections(current)
+    chosen = {_sec_key(k) for k in (keys or [])}
+    known = {_sec_key(r[0]) for r in rows}
+    boxes = []
+    for key, fr, ar in rows:
+        checked = " checked" if keys is None or _sec_key(key) in chosen else ""
+        label = html.escape(fr) + ((" · " + html.escape(ar)) if ar else "")
+        boxes.append('<label class="seck"><input type="checkbox" name="s" value="'
+                     + html.escape(key) + '"' + checked + '> ' + label + '</label>')
+    for key in (keys or []):
+        if _sec_key(key) not in known:
+            boxes.append('<label class="seck"><input type="checkbox" name="s" value="'
+                         + html.escape(key) + '" checked> ' + html.escape(key) + '</label>')
+    all_checked = " checked" if keys is None else ""
+    return (
+        '<div class="seclbl">Sections visibles :</div><div class="secgrid">' + "".join(boxes) + '</div>'
+        '<label class="seck all"><input type="checkbox" name="all" value="1"' + all_checked
+        + '> Toutes les sections</label>'
+    )
+
 
 def online_page(sess: Dict[str, Any]) -> bytes:
     people = online_now()
@@ -4173,11 +4385,14 @@ def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
         "Catalogue interne · mis à jour automatiquement. "
         "Pour l'installer : Chrome ⋮ → « Ajouter à l'écran d'accueil »."
     )
+    allowed = sess_allowed(user)
+    allowed_js = "null" if allowed is None else json.dumps(allowed, ensure_ascii=False).replace("<", "\\u003c")
     return (
         CATALOG_HTML.replace("__NAME__", name)
         .replace("__FOOT__", foot)
         .replace("__WHO__", who_chip(user))
         .replace("__SUPPORT__", support_block(user, path))
+        .replace("__ALLOWED__", allowed_js)
         .replace("__SEARCHREADY__", "true" if search_available() else "false")
         .encode("utf-8")
     )
@@ -4230,6 +4445,10 @@ DRIVE_UA = (
 )
 _DRIVE_CACHE: Dict[str, Dict[str, Any]] = {}
 _DRIVE_KNOWN = {DRIVE_ROOT_ID}
+# v42: مجلد → اسم قسمه (مجلد المستوى الأول). كيتعمر من قراءة الجذر، وكيورث للتحت.
+_FOLDER_SECTION: Dict[str, str] = {}
+# v42: معرّف ملف → قسمه، من مسارات فهرس البحث (للروابط /f/).
+_INDEX_FILE_SECTION: Dict[str, str] = {}
 _DRIVE_LOCK = threading.Lock()
 
 # ---------------------------------------------------------------------------
@@ -4422,6 +4641,92 @@ def _sa_parents(fid: str) -> Optional[List[str]]:
             return [str(p) for p in (resp.json().get("parents") or [])]
         except Exception:  # noqa: BLE001
             return None
+    return None
+
+
+def _sa_meta(fid: str) -> Optional[Dict[str, Any]]:
+    """اسم وأباء ملف/مجلد عبر Drive API. None = ما قدرناش."""
+    for attempt in (0, 1):
+        try:
+            resp = requests.get(
+                "https://www.googleapis.com/drive/v3/files/" + fid,
+                params={"fields": "id,name,parents", "supportsAllDrives": "true"},
+                headers={"Authorization": "Bearer " + _sa_token(force=bool(attempt))},
+                timeout=20,
+            )
+        except Exception:  # noqa: BLE001
+            return None
+        if resp.status_code == 401 and not attempt:
+            continue
+        if resp.status_code != 200:
+            return None
+        try:
+            data = resp.json()
+        except Exception:  # noqa: BLE001
+            return None
+        return data if isinstance(data, dict) else None
+    return None
+
+
+def folder_section(fid: str) -> Optional[str]:
+    """اسم القسم (مجلد المستوى الأول) اللي فيه هاد المجلد. None = ما عرفناش.
+
+    الجذر → "". الكاش كيتعمر من كل قراءة مجلد، وإلا كنسيرو فوق بالـ Drive API.
+    """
+    if not fid:
+        return None
+    if fid == DRIVE_ROOT_ID:
+        return ""
+    with _DRIVE_LOCK:
+        cached = _FOLDER_SECTION.get(fid)
+    if cached is not None:
+        return cached
+    if not _sa_on():
+        return None
+    cur = fid
+    seen = set()
+    for _ in range(12):
+        meta = _sa_meta(cur)
+        if not meta:
+            return None
+        parents = [str(p) for p in (meta.get("parents") or [])]
+        if not parents:
+            return None
+        if DRIVE_ROOT_ID in parents:
+            name = " ".join(str(meta.get("name") or "").split())
+            if not name:
+                return None
+            with _DRIVE_LOCK:
+                _FOLDER_SECTION[fid] = name
+            return name
+        nxt = parents[0]
+        if nxt in seen:
+            return None
+        seen.add(nxt)
+        cur = nxt
+    return None
+
+
+def file_section(fid: str) -> Optional[str]:
+    """قسم ملف: من مجلده الأب، وإلا من فهرس البحث، وإلا من Drive. None = ما عرفناش."""
+    with _DRIVE_LOCK:
+        parent = _FILE_PARENT.get(fid)
+        indexed = _INDEX_FILE_SECTION.get(fid)
+    if parent:
+        if parent == DRIVE_ROOT_ID:
+            return ""
+        section = folder_section(parent)
+        if section is not None:
+            return section
+    if indexed is not None:
+        return indexed
+    if _sa_on():
+        meta = _sa_meta(fid)
+        parents = [str(p) for p in ((meta or {}).get("parents") or [])]
+        if parents:
+            if parents[0] == DRIVE_ROOT_ID:
+                return ""
+            return folder_section(parents[0])
     return None
 
 
@@ -4801,6 +5106,7 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
         url, ext = _drive_file_ref(item)
         files.append({"id": item["id"], "title": name[:120], "url": url, "ext": ext})
     data = {"id": folder_id, "folders": folders, "files": files}
+    section = "" if folder_id == DRIVE_ROOT_ID else folder_section(folder_id)
     with _DRIVE_LOCK:
         _DRIVE_CACHE[folder_id] = {"ts": now, "data": data}
         for fl in files:
@@ -4810,6 +5116,12 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
         _DRIVE_KNOWN.add(folder_id)
         for sub in folders:
             _DRIVE_KNOWN.add(sub["id"])
+            if folder_id == DRIVE_ROOT_ID:
+                name = " ".join(str(sub.get("name") or "").split())
+                if name:
+                    _FOLDER_SECTION[str(sub["id"])] = name
+            elif section:
+                _FOLDER_SECTION[str(sub["id"])] = section
     return data
 
 
@@ -5079,6 +5391,11 @@ def search_index() -> Optional["CatalogSearch"]:
             index = CatalogSearch.load(str(SEARCH_INDEX_PATH))
             _SRCH_STATE["index"] = index
             _SRCH_STATE["error"] = ""
+            with _DRIVE_LOCK:
+                for entry in index.files:
+                    fid = str(entry.get("id") or "")
+                    if fid:
+                        _INDEX_FILE_SECTION[fid] = _path_section(entry.get("p"))
             log.info(
                 "فهرس البحث جاهز: %s ملف، %s صفحة، %.1s ثانية.",
                 len(index.files),
@@ -5127,7 +5444,32 @@ def glossary_expand(query: str) -> Tuple[str, List[Tuple[str, str]]]:
     return (q + " " + " ".join(extra)), used
 
 
-def search_payload(query: str, limit: int = 20) -> Dict[str, Any]:
+def _path_section(path: Any) -> str:
+    """/Préparation/Catalog Press/x → Préparation"""
+    parts = [p for p in str(path or "").split("/") if p.strip()]
+    return parts[0] if parts else ""
+
+
+def _hit_allowed(hit: Dict[str, Any], allowed: Optional[List[str]]) -> bool:
+    """واش نتيجة البحث داخلة فـ قسم مسموح؟"""
+    if allowed is None:
+        return True
+    return _section_ok(_path_section((hit.get("file") or {}).get("p")), allowed)
+
+
+def _search_allowed(index: Any, query: str, limit: int, allowed: Optional[List[str]],
+                    snippet_width: int = 190) -> List[Dict[str, Any]]:
+    """بحث عادي، ومن بعد كنحيّد الأقسام الممنوعة قبل ما نوصلو للواجهة أو لـ Gemini."""
+    ask = limit
+    if allowed is not None:
+        ask = min(40, max(limit, limit * 4))
+    hits = index.search(query, ask, snippet_width=snippet_width)
+    if allowed is not None:
+        hits = [h for h in hits if _hit_allowed(h, allowed)][:limit]
+    return hits
+
+
+def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = None) -> Dict[str, Any]:
     """نتائج البحث كنص JSON جاهز للواجهة."""
     q = " ".join(str(query or "").split())[:200]
     payload: Dict[str, Any] = {"ready": search_available(), "ai": ai_enabled(), "q": q,
@@ -5139,8 +5481,9 @@ def search_payload(query: str, limit: int = 20) -> Dict[str, Any]:
         payload["ready"] = False
         payload["error"] = _SRCH_STATE.get("error") or "unavailable"
         return payload
+    want = max(1, min(int(limit or 20), 40))
     try:
-        hits = index.search(q, max(1, min(int(limit or 20), 40)))
+        hits = _search_allowed(index, q, want, allowed)
     except Exception as exc:  # noqa: BLE001
         log.warning("خطأ في البحث «%s»: %s", q, exc)
         payload["error"] = "search_failed"
@@ -5149,7 +5492,7 @@ def search_payload(query: str, limit: int = 20) -> Dict[str, Any]:
         q2, used = glossary_expand(q)
         if used:
             try:
-                more = index.search(q2, max(1, min(int(limit or 20), 40)))
+                more = _search_allowed(index, q2, want, allowed)
             except Exception:  # noqa: BLE001
                 more = []
             if more:
@@ -5302,7 +5645,7 @@ def _ask_results(hits: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]
     ]
 
 
-def ask_payload(question: str) -> Dict[str, Any]:
+def ask_payload(question: str, allowed: Optional[List[str]] = None) -> Dict[str, Any]:
     """سؤال للذكاء الاصطناعي مبني على نتائج البحث فقط."""
     q = " ".join(str(question or "").split())[:300]
     out: Dict[str, Any] = {"ok": False, "q": q, "answer": "", "sources": [], "ai": ai_enabled()}
@@ -5317,7 +5660,7 @@ def ask_payload(question: str) -> Dict[str, Any]:
         out["error"] = "no_index"
         return out
     try:
-        hits = index.search(q, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
+        hits = _search_allowed(index, q, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
     except Exception as exc:  # noqa: BLE001
         log.warning("خطأ في بحث الذكاء الاصطناعي «%s»: %s", q, exc)
         out["error"] = "search_failed"
@@ -5326,7 +5669,7 @@ def ask_payload(question: str) -> Dict[str, Any]:
         q2, used = glossary_expand(q)
         if used:
             try:
-                more = index.search(q2, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
+                more = _search_allowed(index, q2, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
             except Exception:  # noqa: BLE001
                 more = []
             if more:
@@ -5339,7 +5682,7 @@ def ask_payload(question: str) -> Dict[str, Any]:
         keywords, kw_err = _gemini_keywords(q)
         if keywords:
             try:
-                kw_hits = index.search(keywords, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
+                kw_hits = _search_allowed(index, keywords, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
             except Exception:  # noqa: BLE001
                 kw_hits = []
             if kw_hits:
@@ -5360,7 +5703,7 @@ def ask_payload(question: str) -> Dict[str, Any]:
         keywords, kw_err = _gemini_keywords(q)
         if keywords:
             try:
-                kw_hits = index.search(keywords, ASK_HITS, snippet_width=ASK_SNIPPET_WIDTH)
+                kw_hits = _search_allowed(index, keywords, ASK_HITS, allowed, ASK_SNIPPET_WIDTH)
             except Exception:  # noqa: BLE001
                 kw_hits = []
     if ASK_REFUSAL.search(answer) and kw_hits:
@@ -5404,7 +5747,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if send_body and body:
             self.wfile.write(body)
 
-    def _send_drive_file(self, path: str, send_body: bool) -> None:
+    def _send_drive_file(self, path: str, send_body: bool, sess: Optional[Dict[str, Any]] = None) -> None:
         """يمرّر الملف من Drive عبر نطاقنا بالتدفق: بلا شاشة اختيار حساب وبلا انتظار طويل."""
         rest = path[len("/f/"):]
         parts = rest.split("/", 1)
@@ -5414,6 +5757,14 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
             self._send(b"bad id", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
             return
+        allowed = sess_allowed(sess)
+        if allowed is not None:
+            section = file_section(fid)
+            if section is None:
+                log.warning("صلاحيات: قسم الملف %s ما معروفش - سمحت (fail open).", fid)
+            elif not _section_ok(section, allowed):
+                self._send(b"forbidden", "text/plain; charset=utf-8", send_body, cache="no-store", status=403)
+                return
         with _DRIVE_LOCK:
             known_ext = _DRIVE_FILES.get(fid)
         if _sa_on() and not _in_catalogue(fid):
@@ -5528,7 +5879,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if path == "/login":
             self._handle_login()
             return
-        if path in ("/staff/add", "/staff/code", "/staff/remove"):
+        if path in ("/staff/add", "/staff/code", "/staff/remove", "/staff/sections"):
             self._handle_staff(path)
             return
         if path == "/me/code":
@@ -5569,8 +5920,21 @@ class CatalogHandler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001
             return False
 
+    def _form_all(self) -> Dict[str, List[str]]:
+        """v42: فورم بصناديق متعددة (sections): نفس القيم بزاف."""
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
+        if length <= 0 or length > 32768:
+            return {}
+        try:
+            raw = self.rfile.read(length)
+        except Exception:  # noqa: BLE001
+            return {}
+        return parse_qs(raw.decode("utf-8", "replace"))
+
     def _handle_staff(self, path: str) -> None:
-        form = self._form()
         sess = session_of(self)
         if not (sess and sess.get("admin")) or not self._same_origin():
             self._send(
@@ -5581,14 +5945,27 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 status=403,
             )
             return
+        form = self._form_all()
+
+        def one(key: str) -> str:
+            return (form.get(key) or [""])[0]
+
+        def picked() -> Optional[List[str]]:
+            if form.get("all"):
+                return None
+            return form.get("s") or []
+
         if path == "/staff/add":
-            err = users_add(form.get("name", ""), form.get("code", ""), bool(form.get("admin")))
+            err = users_add(one("name"), one("code"), bool(form.get("admin")), picked())
             msg = err or "added"
         elif path == "/staff/code":
-            err = users_set_code(form.get("name", ""), form.get("code", ""))
+            err = users_set_code(one("name"), one("code"))
             msg = err or "code"
+        elif path == "/staff/sections":
+            err = users_set_sections(one("name"), picked())
+            msg = err or "sections"
         else:
-            err = users_remove(form.get("name", ""))
+            err = users_remove(one("name"))
             msg = err or "removed"
         self._redirect("/staff?m=" + quote(msg, safe=""))
 
@@ -5665,6 +6042,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             path = parts.path or "/"
             query = parse_qs(parts.query)
             sess = session_of(self)
+            allowed = sess_allowed(sess)
 
             # ---- البوابة: كل شيء خلف الدخول ما عدا صفحة الدخول والملفات التقنية
             if auth_enabled() and path not in PUBLIC_PATHS and not sess:
@@ -5744,10 +6122,13 @@ class CatalogHandler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(sess, path), "text/html; charset=utf-8", send_body, cache="no-cache")
             elif path.startswith("/f/"):
-                self._send_drive_file(path, send_body)
+                self._send_drive_file(path, send_body, sess)
             elif path == "/.well-known/assetlinks.json":
                 self._send(ASSETLINKS_JSON.encode("utf-8"), "application/json", send_body, cache="public, max-age=3600")
             elif path == "/api/seal":
+                if not can_use(sess, SEC_SEAL):
+                    self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
                 self._send(_SEAL_BODY, "application/json; charset=utf-8", send_body, cache="public, max-age=600")
             elif path.startswith("/img/seal/"):
                 key = path.rsplit("/", 1)[-1].split(".")[0]
@@ -5757,6 +6138,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     return
                 self._send(base64.b64decode(b64), "image/png", send_body, cache="public, max-age=604800")
             elif path == "/api/applicateurs":
+                if not can_use(sess, SEC_APPS):
+                    self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
                 self._send(_APPS_BODY, "application/json; charset=utf-8", send_body, cache="public, max-age=600")
             elif path == "/api/search":
                 q = (query.get("q") or [""])[0]
@@ -5764,18 +6148,27 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     limit = int((query.get("limit") or ["20"])[0])
                 except ValueError:
                     limit = 20
-                body = json.dumps(search_payload(q, limit), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(search_payload(q, limit, allowed), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/ask":
+                if not can_use(sess, SEC_SEARCH):
+                    self._send(b'{"ok":false,"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
                 q = (query.get("q") or [""])[0]
-                body = json.dumps(ask_payload(q), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(ask_payload(q, allowed), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/stock":
+                if not can_use(sess, SEC_STOCK):
+                    self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
                 rows = stock_rows()
                 body = json.dumps({"count": len(rows), "rows": rows}, ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/list":
                 folder_id = (query.get("id") or [""])[0].strip() or DRIVE_ROOT_ID
+                if not _listing_allowed(folder_id, allowed):
+                    self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
+                    return
                 if _sa_on() and not _in_catalogue(folder_id):
                     self._send(b'{"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
                     return
@@ -5788,10 +6181,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     log.warning("Drive: تعذر تحضير المجلد %s: %s", folder_id, exc)
                     self._send(b'{"error":"unavailable"}', "application/json; charset=utf-8", send_body, cache="no-store", status=502)
                     return
-                body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+                body = json.dumps(filter_listing(payload, folder_id, allowed), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/catalog":
-                body = json.dumps(catalog_payload(), ensure_ascii=False).encode("utf-8")
+                body = json.dumps(filter_catalog(catalog_payload(), allowed), ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/support":
                 is_open, start, end, now_local = support_window()
@@ -5812,6 +6205,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
                         "auth": auth_enabled(),
                         "name": (sess or {}).get("name", ""),
                         "admin": bool((sess or {}).get("admin")),
+                        "sections": allowed,
                     },
                     ensure_ascii=False,
                 ).encode("utf-8")
