@@ -448,12 +448,15 @@ SEC_SEAL = "seal"
 SEC_SEARCH = "search"
 # v50: Prévention قسم بحال الباقي (كيتعطى من Équipe).
 SEC_PREV = "prevention"
+# v53: Down time (تحليل التوقفات) قسم بحال الباقي.
+SEC_DT = "downtime"
 FEATURE_SECTIONS: List[Tuple[str, str, str]] = [
     (SEC_STOCK, "Gestion de stock", "المخزون"),
     (SEC_APPS, "Applicateur", "الأبليكاتور"),
     (SEC_SEAL, "Accessoires seal", "أكسسوارات السيل"),
     (SEC_SEARCH, "Recherche IA", "البحث بالذكاء الاصطناعي"),
     (SEC_PREV, "Prévention", "الصيانة الوقائية"),
+    (SEC_DT, "Down time", "تحليل التوقفات"),
 ]
 
 
@@ -2472,7 +2475,8 @@ __WHO__
     foldersEl.className = big ? "grid one" : "grid";
     var cards = (can("stock") ? stockCardHtml() : "") + (can("apps") ? appCardHtml() : "")
       + (can("seal") ? sealCardHtml() : "") + (SEARCH_READY && can("search") ? searchCardHtml() : "")
-      + (can("prevention") ? preventionCardHtml() : "");
+      + (can("prevention") ? preventionCardHtml() : "")
+      + (can("downtime") ? downtimeCardHtml() : "");
     var fh = big && !q ? cards : "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
@@ -2551,6 +2555,14 @@ __WHO__
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 15h8"/></svg></span>'
       + '<span style="flex:1 1 auto"><b>Prévention</b>'
       + '<small>الصيانة الوقائية · آلات الأسبوع</small></span>'
+      + '<span class="fchev">\u203a</span></button>';
+  }
+
+  function downtimeCardHtml(){
+    return '<button class="stockcard" type="button" id="openDowntime">'
+      + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M10 20V5M16 20v-6M22 20V9"/></svg></span>'
+      + '<span style="flex:1 1 auto"><b>Down time</b>'
+      + '<small>\u062a\u062d\u0644\u064a\u0644 \u0627\u0644\u062a\u0648\u0642\u0641\u0627\u062a \u00b7 \u0627\u0644\u0623\u0633\u0628\u0627\u0628 \u0648\u0627\u0644\u0645\u0639\u062f\u0627\u062a</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
@@ -3199,6 +3211,7 @@ __WHO__
     if (ev.target.closest("#openSeal")){ openSeal(); return; }
     if (ev.target.closest("#openSearch")){ openSearch(); return; }
     if (ev.target.closest("#openPrevention")){ location.href = "/prevention"; return; }
+    if (ev.target.closest("#openDowntime")){ location.href = "/downtime"; return; }
     var btn = ev.target.closest("[data-id]");
     if (!btn) return;
     stack.push({id: btn.dataset.id, name: btn.dataset.name});
@@ -4248,6 +4261,55 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .pvtable td b{font-size:12.5px}
 .pvtable td:first-child,.pvtable td:first-child b{font-size:11px}
 .pvnow{display:inline-block;font-size:10.5px;font-weight:800;color:#0369a1;background:#e0f2fe;border-radius:999px;padding:2px 8px;margin-left:6px;vertical-align:middle}
+/* v53: Down time - تحليل التوقفات */
+.dtprio{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:#0e7490;color:#fff;font-size:13px;line-height:1.55}
+.dtprio b{display:block;font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;opacity:.8;margin-bottom:3px}
+.dtstats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 6px}
+.dtstat{background:#f1f5f9;border-radius:11px;padding:9px 11px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.dtstat.wide{grid-column:1 / -1}
+.dtstat b{font-size:16px;line-height:1.25;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.dtstat span{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#64748b}
+.dtstat.ok b{color:#15803d}
+.dtstat.bad b{color:#b91c1c}
+.dtbasis{margin:0 0 4px;font-size:10.5px;color:#94a3b8}
+.dtsec{font-size:13px;font-weight:800;margin:22px 0 10px;padding-top:12px;border-top:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.dtsec em{font-style:normal;font-size:10.5px;font-weight:600;color:#64748b;text-align:right}
+.dtbar{margin:0 0 9px}
+.dtbar .t{display:flex;justify-content:space-between;gap:10px;font-size:11.5px;margin-bottom:3px}
+.dtbar .t b{font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtbar .t span{flex:0 0 auto;color:#475569;font-variant-numeric:tabular-nums}
+.dtbar .r{height:9px;border-radius:999px;background:#e2e8f0;overflow:hidden}
+.dtbar .r i{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#0ea5e9,#0e7490)}
+.dtheatwrap{overflow:hidden}
+.dtheat{display:grid;gap:2px;font-size:10px;font-variant-numeric:tabular-nums}
+.dtheat .h{font-size:9px;font-weight:800;color:#64748b;text-align:center;padding:0 0 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dtheat .m{font-size:9.5px;font-weight:800;color:#334155;display:flex;align-items:center;overflow:hidden}
+.dtheat .c{border-radius:4px;text-align:center;padding:5px 0;font-weight:700}
+.dtheat .c.zero{background:#f1f5f9;color:#cbd5e1}
+.dtlegend{margin:9px 0 0;font-size:10px;color:#64748b;line-height:1.65}
+.dtlegend b{color:#334155}
+.dthours{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;align-items:end;height:60px;margin:2px 0 0}
+.dthours .hcol{display:flex;align-items:flex-end;height:100%}
+.dthours .hcol i{display:block;width:100%;background:#0ea5e9;border-radius:2px 2px 0 0}
+.dthours .hcol i.zero{background:#e2e8f0}
+.dthoursx{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;margin:3px 0 0}
+.dthoursx span{text-align:center;font-size:8px;color:#94a3b8;font-variant-numeric:tabular-nums;overflow:hidden}
+.dtmonths{display:flex;align-items:stretch;gap:6px;height:74px;margin:20px 0 0}
+.dtaxis{position:relative;flex:0 0 24px;height:100%;font-size:8px;color:#94a3b8;font-variant-numeric:tabular-nums}
+.dtaxis span{position:absolute;right:1px}
+.dtaxis .top{top:-6px}
+.dtaxis .bot{bottom:-5px}
+.dtbars{position:relative;flex:1 1 auto;display:flex;align-items:flex-end;gap:6px;height:100%;border-bottom:1px solid #cbd5e1}
+.dtbars .mcol{flex:1 1 0;min-width:0;display:flex;align-items:flex-end;height:100%}
+.dtbars .mb{position:relative;width:100%;background:#0e7490;border-radius:4px 4px 0 0}
+.dtbars .mb.over{background:#dc2626}
+.dtbars .mv{position:absolute;bottom:100%;left:0;right:0;text-align:center;font-size:9px;font-weight:800;color:#334155;padding-bottom:2px;font-variant-numeric:tabular-nums}
+.dtline{position:absolute;left:0;right:0;height:0;border-top:1px dashed #0f172a;z-index:2}
+.dtmlabels{display:flex;gap:6px;margin-top:6px;padding-left:30px}
+.dtmlabels span{flex:1 1 0;min-width:0;text-align:center;font-size:9px;color:#64748b;overflow:hidden}
+.dtmlabels em{display:block;font-style:normal;font-size:8.5px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums}
+.dtmlabels em.up{color:#b91c1c}
+.dtmlabels em.down{color:#15803d}
 """
 
 
@@ -4633,6 +4695,9 @@ def who_chip(sess: Optional[Dict[str, Any]]) -> str:
     if sess.get("admin"):
         links = ("<a href=\"/staff\">Équipe</a>"
                  "<a href=\"/online\">En ligne</a>") + links
+    # v53: رابط Down time للي عندو القسم (المدير دائما).
+    if can_use(sess, SEC_DT):
+        links = "<a href=\"/downtime\">Down time</a>" + links
     # v50: رابط Prévention للي عندو القسم (المدير دائما).
     if can_use(sess, SEC_PREV):
         links = "<a href=\"/prevention\">Prévention</a>" + links
@@ -4858,8 +4923,6 @@ def _xl_number(raw: str) -> Any:
 def _xl_rows(data: bytes) -> Dict[int, Dict[int, Tuple[Any, Optional[str]]]]:
     """كل أسطر Sheet1: رقم السطر -> {رقم العمود: (القيمة، لون التعبئة)}."""
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
-        shared = _xl_shared_strings(zf)
-        styles = _xl_fills(zf)
         sheet = "xl/worksheets/sheet1.xml"
         if sheet not in zf.namelist():
             found = sorted(n for n in zf.namelist()
@@ -4867,36 +4930,7 @@ def _xl_rows(data: bytes) -> Dict[int, Dict[int, Tuple[Any, Optional[str]]]]:
             if not found:
                 raise ValueError("sheet1.xml غير موجود فـ الملف")
             sheet = found[0]
-        root = ET.fromstring(zf.read(sheet))
-    rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]] = {}
-    for node in root.iter():
-        if _xl_tag(node) != "row":
-            continue
-        row_num = int(node.get("r") or 0)
-        cells: Dict[int, Tuple[Any, Optional[str]]] = {}
-        for cell in _xl_children(node, "c"):
-            ref = cell.get("r") or ""
-            if not ref:
-                continue
-            kind = cell.get("t") or ""
-            value: Any = None
-            if kind == "s":
-                for sub in cell:
-                    if _xl_tag(sub) == "v" and sub.text is not None:
-                        pos = int(sub.text)
-                        value = shared[pos] if 0 <= pos < len(shared) else None
-            elif kind == "inlineStr":
-                value = _xl_text(cell)
-            else:
-                for sub in cell:
-                    if _xl_tag(sub) == "v" and sub.text is not None:
-                        value = sub.text if kind == "str" else _xl_number(sub.text)
-            style = cell.get("s") or ""
-            fill = styles[int(style)] if style.isdigit() and int(style) < len(styles) else None
-            cells[_xl_col(ref)] = (value, fill)
-        if row_num:
-            rows[row_num] = cells
-    return rows
+        return _xl_rows_at(zf, sheet)
 
 
 def _plan_clean(value: Any) -> Any:
@@ -5341,6 +5375,667 @@ async def plan_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         )
     except BadRequest as exc:
         log.info("Prévention: تعذر تعديل الرسالة (%s)", exc)
+
+# ---------------------------------------------------------------------------
+# v53: Down time - تحليل التوقفات.
+# نفس طريقة Prévention: جدول فـ مجلد Drive (الأحدث أولا)، والـ id احتياط. كيتقرا
+# منو ورقة "data" (الأحداث) وورقة "Sheet2" (المعدلات الشهرية)، بكاش ساعة، وآخر
+# قراءة ناجحة كتبقى. الصفحة كلها HTML/CSS: بلا صور، بلا JS، وبلا أي طلب خارجي.
+# قراءة xlsx/xlsm بالمعيار وحدو (zipfile + ElementTree) - نفس القارئ ديال Prévention.
+# ---------------------------------------------------------------------------
+# متغيرات البيئة (اختياريين):
+#   DOWNTIME_FOLDER_ID = المجلد اللي فيه ملف التوقفات. أي جدول داخلو كيتستعمل
+#                        (الأحدث تعديلا أولا)، والاسم ما كيتستعملش فـ التصفية.
+#   DOWNTIME_FILE_ID   = احتياط: كيتجرب غير ملي المجلد ما كيتقراش ولا ما فيهش جدول.
+# ---------------------------------------------------------------------------
+DT_FOLDER_ID = (_env("DOWNTIME_FOLDER_ID") or "1WlM3YrN_8KW3J5H4bGpGt3WZn6HZnGXl").strip()
+DT_FILE_ID = (_env("DOWNTIME_FILE_ID") or "197a0hDWDpMSfKd6zA2yJBJoU52k5XnhI").strip()
+DT_SHEET_MIMES = (
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",  # xlsx
+    "application/vnd.ms-excel.sheet.macroenabled.12",                     # xlsm
+    "application/vnd.ms-excel",                                           # xls
+)
+DT_TTL = 3600
+DT_TARGET = 0.05
+DT_TOP_MACHINES, DT_TOP_CAUSES = 12, 10
+DT_HEAT_MACHINES, DT_HEAT_CAUSES = 8, 6
+DT_PRIORITY_SHARE = 0.50
+# قاعدة المعدل: نفس اللي كتحسب بيها ورقة result (44 آلة × 440 دقيقة) باش الرقم يطابق الملف.
+DT_SHIFT_MIN = 440.0
+DT_SHIFTS = (("23h - 07h", 23, 7), ("07h - 15h", 7, 15), ("15h - 23h", 15, 23))
+DT_MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août",
+             "sept.", "oct.", "nov.", "déc."]
+_DT_LOCK = threading.Lock()
+_DT_CACHE: Dict[str, Any] = {"at": 0.0, "model": None, "error": ""}
+
+
+def _xl_workbook_sheets(zf: Any) -> Dict[str, str]:
+    """اسم كل ورقة (مفتاح موحد) -> مسار XML ديالها داخل الملف."""
+    try:
+        workbook = ET.fromstring(zf.read("xl/workbook.xml"))
+        rels = ET.fromstring(zf.read("xl/_rels/workbook.xml.rels"))
+    except (KeyError, ET.ParseError):
+        return {}
+    targets: Dict[str, str] = {}
+    for rel in rels:
+        rid = rel.get("Id") or ""
+        target = (rel.get("Target") or "").replace("\\", "/")
+        if not rid or not target:
+            continue
+        target = target.lstrip("/")
+        targets[rid] = target if target.startswith("xl/") else "xl/" + target
+    names = zf.namelist()
+    out: Dict[str, str] = {}
+    for node in workbook.iter():
+        if _xl_tag(node) != "sheet":
+            continue
+        rid = ""
+        for key, value in node.attrib.items():
+            if key.rsplit("}", 1)[-1] == "id":
+                rid = value
+        path = targets.get(rid) or ""
+        name = _sec_key(node.get("name"))
+        if name and path in names:
+            out[name] = path
+    return out
+
+
+def _xl_rows_at(zf: Any, path: str) -> Dict[int, Dict[int, Tuple[Any, Optional[str]]]]:
+    """نفس _xl_rows ولكن على ورقة معينة داخل zip مفتوح (سطر -> {عمود: (قيمة، لون)})."""
+    shared = _xl_shared_strings(zf)
+    styles = _xl_fills(zf)
+    root = ET.fromstring(zf.read(path))
+    rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]] = {}
+    for node in root.iter():
+        if _xl_tag(node) != "row":
+            continue
+        row_num = int(node.get("r") or 0)
+        cells: Dict[int, Tuple[Any, Optional[str]]] = {}
+        for cell in _xl_children(node, "c"):
+            ref = cell.get("r") or ""
+            if not ref:
+                continue
+            kind = cell.get("t") or ""
+            value: Any = None
+            if kind == "s":
+                for sub in cell:
+                    if _xl_tag(sub) == "v" and sub.text is not None:
+                        pos = int(sub.text)
+                        value = shared[pos] if 0 <= pos < len(shared) else None
+            elif kind == "inlineStr":
+                value = _xl_text(cell)
+            else:
+                for sub in cell:
+                    if _xl_tag(sub) == "v" and sub.text is not None:
+                        value = sub.text if kind == "str" else _xl_number(sub.text)
+            style = cell.get("s") or ""
+            fill = styles[int(style)] if style.isdigit() and int(style) < len(styles) else None
+            cells[_xl_col(ref)] = (value, fill)
+        if row_num:
+            rows[row_num] = cells
+    return rows
+
+
+def _dt_serial(value: Any) -> Any:
+    """تاريخ Excel: رقم (1900) ولا نص. أي شي آخر = None."""
+    from datetime import datetime, timedelta
+
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return None
+    for pattern in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S",
+                    "%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, pattern)
+        except ValueError:
+            continue
+    try:
+        num = float(text)
+    except ValueError:
+        return None
+    if not (1 < num < 2958466):
+        return None
+    return datetime(1899, 12, 30) + timedelta(days=num)
+
+
+def _dt_seconds(value: Any) -> Optional[float]:
+    """مدة التوقف بالثواني: Excel كيخزن الوقت ككسر من النهار، وأحيانا الثواني مباشرة."""
+    text = str(value).strip() if value is not None else ""
+    if not text:
+        return None
+    match = re.match(r"^(\d{1,4}):(\d{1,2}):(\d{1,2})$", text)
+    if match:
+        hours, minutes, seconds = (int(x) for x in match.groups())
+        return float(hours * 3600 + minutes * 60 + seconds)
+    try:
+        num = float(text)
+    except ValueError:
+        return None
+    if num < 0:
+        return None
+    return num * 86400.0 if num < 1.0 else num
+
+
+def _dt_label(raw: Any) -> Tuple[str, str, str]:
+    """«P0033  - Wire drive cable - Entraînement de câble» -> (الكود، أول جزء، الباقي)."""
+    text = " ".join(str(raw or "").replace("\xa0", " ").split())
+    if not text:
+        return "", "", ""
+    match = re.match(r"^([A-Za-z]{1,4}\d{1,6})\s*[-–]\s*(.*)$", text)
+    if match:
+        code, rest = match.group(1).upper(), match.group(2).strip()
+    else:
+        code, rest = text.split(" ")[0][:12].upper(), text
+    first = re.split(r"\s+[-–]\s+", rest)[0].strip() if rest else ""
+    return code, first or rest, rest
+
+
+def _dt_header_ok(rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]]) -> bool:
+    for cell in (rows.get(1) or {}).values():
+        if _sec_key(_plan_text(cell[0])) == "dt_mac_stop_dt":
+            return True
+    return False
+
+
+def _dt_columns(rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]]) -> Dict[str, int]:
+    """أرقام الأعمدة من سطر العناوين (بالاسم)، وإلا الأرقام المعروفة ديال الملف."""
+    header = rows.get(1) or {}
+    cols = {"machine": 3, "code": 5, "stop": 9, "cause": 12, "action": 17, "action_dt": 20}
+    names = {"machineid": "machine", "dt_mac_code": "code", "dt_mac_stop_dt": "stop",
+             "dt_ra_code": "cause", "dt_action_code": "action", "dt_action_dt": "action_dt"}
+    last = 0
+    for col, cell in header.items():
+        last = max(last, col)
+        key = _sec_key(_plan_text(cell[0]))
+        field = names.get(key)
+        if field:
+            cols[field] = col
+        if key in ("duration", "duree", "dt_duration", "duree_arret", "dt_duration_min"):
+            cols["dur"] = col
+    if "dur" not in cols:
+        cols["dur"] = last + 1  # العمود اللي مورا آخر عنوان (U فـ هاد الملف)
+    return cols
+
+
+def parse_downtime_xlsx(data: bytes) -> Dict[str, Any]:
+    """يقرأ ورقة data (الأحداث) وورقة Sheet2 (المعدلات الشهرية) من نفس الملف."""
+    from datetime import datetime  # noqa: F401 - للتوضيح فقط
+
+    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+        sheets = _xl_workbook_sheets(zf)
+        rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]] = {}
+        if "data" in sheets:
+            rows = _xl_rows_at(zf, sheets["data"])
+        if not _dt_header_ok(rows):
+            for name, path in sheets.items():
+                if name == "data":
+                    continue
+                candidate = _xl_rows_at(zf, path)
+                if _dt_header_ok(candidate):
+                    rows = candidate
+                    break
+        if not _dt_header_ok(rows):
+            raise ValueError("ما لقيتش ورقة فيها عمود DT_Mac_Stop_Dt")
+        monthly_rows = _xl_rows_at(zf, sheets["sheet2"]) if "sheet2" in sheets else {}
+        result_rows = _xl_rows_at(zf, sheets["result"]) if "result" in sheets else {}
+    cols = _dt_columns(rows)
+
+    events: List[Dict[str, Any]] = []
+    for num in sorted(rows):
+        if num < 2:
+            continue
+        cells = rows[num]
+        stop = _dt_serial((cells.get(cols["stop"]) or (None, None))[0])
+        if stop is None:
+            continue  # آلاف الأسطر اللي فيها غير المعادلات
+        machine = _plan_text((cells.get(cols["machine"]) or (None, None))[0]).strip().upper() or "?"
+        raw_code = _plan_text((cells.get(cols["code"]) or (None, None))[0])
+        raw_cause = _plan_text((cells.get(cols["cause"]) or (None, None))[0]) or raw_code
+        code, short, full = _dt_label(raw_cause)
+        secs = _dt_seconds((cells.get(cols["dur"]) or (None, None))[0])
+        if secs is None:  # احتياط: تاريخ الإجراء ناقص تاريخ التوقف
+            action = _dt_serial((cells.get(cols["action_dt"]) or (None, None))[0])
+            if action is not None and action > stop:
+                secs = (action - stop).total_seconds()
+        events.append({"stop": stop, "machine": machine, "code": code or "-",
+                       "short": short, "full": full, "secs": float(secs or 0.0)})
+    if not events:
+        raise ValueError("ما كاين حتى سطر فيه تاريخ التوقف")
+
+    events.sort(key=lambda item: item["stop"])
+    start, end = events[0]["stop"], events[-1]["stop"]
+    days = max(1, (end.date() - start.date()).days + 1)
+    machine_ids = sorted({item["machine"] for item in events})
+    total_secs = sum(item["secs"] for item in events)
+    total_min = total_secs / 60.0
+
+    per_machine: Dict[str, Dict[str, Any]] = {}
+    per_cause: Dict[str, Dict[str, Any]] = {}
+    pairs: Dict[str, Dict[str, float]] = {}
+    hours = [0.0] * 24
+    shifts = {label: 0.0 for label, _, _ in DT_SHIFTS}
+    for item in events:
+        mins = item["secs"] / 60.0
+        machine = per_machine.setdefault(item["machine"], {"id": item["machine"], "min": 0.0, "stops": 0})
+        machine["min"] += mins
+        machine["stops"] += 1
+        cause = per_cause.setdefault(item["code"], {"code": item["code"], "short": item["short"],
+                                                    "full": item["full"], "min": 0.0, "stops": 0})
+        cause["min"] += mins
+        cause["stops"] += 1
+        bucket = pairs.setdefault(item["machine"], {})
+        bucket[item["code"]] = bucket.get(item["code"], 0.0) + mins
+        hours[item["stop"].hour] += mins
+        hour = item["stop"].hour
+        for label, first, last in DT_SHIFTS:
+            inside = (hour >= first or hour < last) if first > last else (first <= hour < last)
+            if inside:
+                shifts[label] += mins
+                break
+
+    machines_top = sorted(per_machine.values(), key=lambda row: (-row["min"], row["id"]))
+    causes_top = sorted(per_cause.values(), key=lambda row: (-row["min"], row["code"]))
+    priority: List[Dict[str, Any]] = []
+    running = 0.0
+    for cause in causes_top:
+        priority.append(cause)
+        running += cause["min"]
+        if total_min and running / total_min >= DT_PRIORITY_SHARE:
+            break
+    monthly: List[Dict[str, Any]] = []
+    month_head = monthly_rows.get(1) or {}
+    month_rate = monthly_rows.get(2) or {}
+    for col in sorted(month_head):
+        if col < 2:
+            continue
+        when = _dt_serial((month_head.get(col) or (None, None))[0])
+        raw = (month_rate.get(col) or (None, None))[0]
+        if when is None or raw is None:
+            continue
+        try:
+            value = float(str(raw))
+        except (TypeError, ValueError):
+            continue
+        if not (0 <= value <= 1):
+            continue
+        monthly.append({"label": DT_MONTHS[when.month - 1], "when": when, "rate": value})
+    target = DT_TARGET
+    for col in sorted(monthly_rows.get(3) or {}):
+        raw = (monthly_rows[3].get(col) or (None, None))[0]
+        try:
+            value = float(str(raw))
+        except (TypeError, ValueError):
+            continue
+        if 0 < value <= 1:
+            target = value
+            break
+    machines_base = len(machine_ids)  # احتياط: عدد الآلات اللي وقع فيها التوقف
+    for num in sorted(result_rows):
+        cells = result_rows[num]
+        label = _sec_key(_plan_text((cells.get(1) or (None, None))[0]))
+        raw = (cells.get(2) or (None, None))[0]
+        if "machine" not in label or raw is None:
+            continue
+        try:
+            value = int(float(str(raw)))
+        except (TypeError, ValueError):
+            continue
+        if 0 < value <= 5000:  # «number of machines» ديال ورقة result
+            machines_base = value
+            break
+    rate = (total_min / (machines_base * days * DT_SHIFT_MIN)) if machines_base else 0.0
+    return {
+        "start": start, "end": end, "days": days, "events": len(events),
+        "machine_count": len(machine_ids), "machines_base": machines_base,
+        "total_min": total_min, "rate": rate,
+        "target": target, "machines_top": machines_top, "causes_top": causes_top,
+        "pairs": pairs, "hours": hours,
+        "shifts": [{"label": label, "min": shifts[label]} for label, _, _ in DT_SHIFTS],
+        "monthly": monthly,
+        "priorities": {"codes": [c["code"] for c in priority],
+                       "share": (running / total_min) if total_min else 0.0},
+        "built": int(time.time()), "error": "",
+    }
+
+
+def dt_is_sheet(item: Dict[str, str]) -> bool:
+    """واش هاد الملف فـ المجلد جدول (xlsx/xlsm/xls): بالـ mime ولا بامتداد الاسم."""
+    mime = str(item.get("mime") or "").strip().lower()
+    if mime in DT_SHEET_MIMES:
+        return True
+    name = str(item.get("name") or "").strip().lower()
+    return name.endswith(".xlsx") or name.endswith(".xlsm") or name.endswith(".xls")
+
+
+def dt_folder_sheets() -> List[Dict[str, str]]:
+    """جداول مجلد التوقفات، الأحدث تعديلا أولا (ونفس احتياط Prévention بلا تاريخ)."""
+    items = _drive_list_raw(DT_FOLDER_ID)
+    sheets = [it for it in items if it.get("id") and dt_is_sheet(it)]
+    if not sheets:
+        log.warning("Down time: ما كاين حتى جدول فـ المجلد %s (%d ملف)", DT_FOLDER_ID, len(items))
+        return []
+    if any(str(it.get("modified") or "") for it in sheets):
+        sheets.sort(key=lambda it: str(it.get("modified") or ""), reverse=True)
+    else:
+        sheets.reverse()
+    for it in sheets:
+        log.info("Down time: جدول فـ المجلد - %s (%s) %s", it.get("name"), it.get("id"),
+                 it.get("modified") or "بلا تاريخ")
+    return sheets
+
+
+def dt_fetch(url: str) -> Dict[str, Any]:
+    """تحميل + قراءة ملف التوقفات من رابط واحد. أي مشكل = استثناء."""
+    raw, error = download_bytes(url)
+    if not raw:
+        raise RuntimeError(error or "تعذر التحميل من Drive")
+    return parse_downtime_xlsx(raw)
+
+
+def dt_model(force: bool = False) -> Dict[str, Any]:
+    """التوقفات من Drive مع كاش ساعة. أي فشل = آخر قراءة ناجحة كتبقى."""
+    now = time.time()
+    with _DT_LOCK:
+        cached = _DT_CACHE.get("model")
+        at = float(_DT_CACHE.get("at") or 0)
+    if cached and not force and now - at < DT_TTL:
+        return cached
+    urls: List[str] = []
+    errors: List[str] = []
+    try:
+        for item in dt_folder_sheets():
+            url = plan_file_url(item["id"])
+            if url not in urls:
+                urls.append(url)
+    except Exception as exc:  # noqa: BLE001 - مندوزو للاحتياط
+        errors.append("dossier: %s: %s" % (type(exc).__name__, str(exc)[:120]))
+        log.warning("Down time: تعذرت قراءة المجلد %s (%s) - سأستعمل الـ id", DT_FOLDER_ID, exc)
+    if DT_FILE_ID:
+        fallback_url = plan_file_url(DT_FILE_ID)
+        if fallback_url not in urls:
+            urls.append(fallback_url)
+    model: Optional[Dict[str, Any]] = None
+    for url in urls:
+        try:
+            model = dt_fetch(url)
+            log.info("Down time: استعملت الملف %s", url.rsplit("=", 1)[-1])
+            break
+        except Exception as exc:  # noqa: BLE001 - الصفحة ما كتسقطش
+            errors.append("%s: %s" % (type(exc).__name__, str(exc)[:120]))
+    if model is None:
+        message = " | ".join(errors) or "ما تلقيتش ملف التوقفات فـ Drive"
+        log.warning("Down time: تعذر قراءة الملف (%s) - آخر قراءة ناجحة كتبقى.", message)
+        with _DT_LOCK:
+            _DT_CACHE["error"] = message
+            fallback = _DT_CACHE.get("model")
+        if fallback:
+            # نفس السلوك ديال Prévention (آخر قراءة ناجحة كتبقى)، ولكن مع التحذير باش يبان
+            # أنه التحديث فشل والبيانات اللي كيبان هي ديال القراءة السابقة.
+            shown = dict(fallback)
+            shown["error"] = message
+            return shown
+        return {"events": 0, "machine_count": 0, "total_min": 0.0, "rate": 0.0,
+                "target": DT_TARGET, "machines_top": [], "causes_top": [], "pairs": {},
+                "hours": [0.0] * 24, "shifts": [], "monthly": [], "days": 0,
+                "priorities": {"codes": [], "share": 0.0}, "built": 0, "error": message}
+    with _DT_LOCK:
+        _DT_CACHE["model"] = model
+        _DT_CACHE["at"] = time.time()
+        _DT_CACHE["error"] = ""
+    log.info("Down time: مقروء (%d حدث، %d آلة، %.0f دقيقة)",
+             model["events"], model["machine_count"], model["total_min"])
+    return model
+
+
+def _dt_fr(value: float, digits: int = 1) -> str:
+    """رقم بفاصلة عشرية فرنسية: 1,9"""
+    return (("%." + str(digits) + "f") % value).replace(".", ",")
+
+
+def _dt_css(value: float, digits: int = 1) -> str:
+    """رقم CSS: بالنقطة دايما (الفاصلة كتفسد القيمة)."""
+    return ("%." + str(digits) + "f") % value
+
+
+def _dt_hm(minutes: float) -> str:
+    """«16 h 10» ولا «9 min»."""
+    total = int(round(minutes))
+    if total < 60:
+        return "%d min" % total
+    return "%d h %02d" % (total // 60, total % 60)
+
+
+def _dt_pct(rate: float, digits: int = 1) -> str:
+    return _dt_fr(rate * 100.0, digits) + " %"
+
+
+def _dt_plural(count: int, word: str) -> str:
+    return "%d %s%s" % (count, word, "s" if count > 1 else "")
+
+
+def _dt_sec(title: str, note: str = "") -> str:
+    return ('<h3 class="dtsec">' + html.escape(title)
+            + ("<em>" + html.escape(note) + "</em>" if note else "") + "</h3>")
+
+
+def _dt_bars(rows: List[Dict[str, Any]], top: float) -> str:
+    """أعمدة أفقية: العرض = النسبة من أكبر قيمة (CSS خالص)."""
+    out = []
+    for row in rows:
+        width = (float(row["min"]) / top * 100.0) if top else 0.0
+        out.append(
+            '<div class="dtbar"><div class="t"><b>' + html.escape(str(row["label"]))
+            + "</b><span>" + html.escape(str(row["value"])) + "</span></div>"
+            '<div class="r"><i style="width:' + _dt_css(max(width, 1.5)) + '%"></i></div></div>'
+        )
+    return "".join(out)
+
+
+def _dt_priorities_html(model: Dict[str, Any]) -> str:
+    """جملة وحدة: أصغر مجموعة أسباب كتوصل 50% من الوقت."""
+    prio = model.get("priorities") or {}
+    codes = [str(code) for code in (prio.get("codes") or []) if code]
+    if not codes or not model.get("total_min"):
+        return ""
+    share = _dt_pct(float(prio.get("share") or 0.0), 1)
+    if len(codes) == 1:
+        text = ("<b>Priorité</b>" + html.escape(codes[0])
+                + " — cette seule cause fait " + share + " du temps d'arrêt.")
+    else:
+        names = ", ".join(html.escape(code) for code in codes[:-1]) + " et " + html.escape(codes[-1])
+        text = ("<b>Priorité</b>" + names + " — ces " + str(len(codes))
+                + " causes font " + share + " du temps d'arrêt.")
+    return '<p class="dtprio">' + text + "</p>"
+
+
+def _dt_hours_html(model: Dict[str, Any]) -> str:
+    hours = list(model.get("hours") or [])
+    if len(hours) < 24:
+        hours = hours + [0.0] * (24 - len(hours))
+    peak = max(hours) or 1.0
+    cells = []
+    for value in hours:
+        height = (value / peak * 58.0) if value > 0 else 2.0
+        cells.append('<div class="hcol"><i class="' + ("zero" if value <= 0 else "")
+                     + '" style="height:' + _dt_css(max(height, 2.0)) + 'px"></i></div>')
+    labels = "".join("<span>" + (str(hour) if hour % 3 == 0 else "") + "</span>"
+                     for hour in range(24))
+    return ('<div class="dthours">' + "".join(cells) + "</div>"
+            '<div class="dthoursx">' + labels + "</div>")
+
+
+def _dt_shifts_html(model: Dict[str, Any]) -> str:
+    shifts = list(model.get("shifts") or [])
+    if not shifts:
+        return ""
+    total = sum(float(s["min"]) for s in shifts) or 1.0
+    top = max([float(s["min"]) for s in shifts] + [1.0])
+    rows = [{"label": s["label"], "min": float(s["min"]),
+             "value": _dt_hm(float(s["min"])) + " · " + _dt_pct(float(s["min"]) / total, 0)}
+            for s in shifts]
+    return _dt_bars(rows, top)
+
+
+def _dt_heat_html(model: Dict[str, Any]) -> str:
+    """خريطة حرارة: 8 آلات × 6 أسباب، شبكة CSS خالصة، رقم فـ كل خانة."""
+    machines = [str(m["id"]) for m in (model.get("machines_top") or [])[:DT_HEAT_MACHINES]]
+    causes = list((model.get("causes_top") or [])[:DT_HEAT_CAUSES])
+    pairs = model.get("pairs") or {}
+    if not machines or not causes:
+        return ""
+    top = 0.0
+    for mid in machines:
+        row = pairs.get(mid) or {}
+        for cause in causes:
+            top = max(top, float(row.get(cause["code"], 0.0)))
+    if top <= 0:
+        return ""
+    head = ['<div class="h"></div>'] + ['<div class="h">' + html.escape(c["code"]) + "</div>"
+                                        for c in causes]
+    body = []
+    for mid in machines:
+        body.append('<div class="m">' + html.escape(mid) + "</div>")
+        row = pairs.get(mid) or {}
+        for cause in causes:
+            value = float(row.get(cause["code"], 0.0))
+            if value <= 0:
+                body.append('<div class="c zero">·</div>')
+                continue
+            ratio = value / top
+            alpha = 0.12 + 0.78 * ratio
+            colour = "#ffffff" if ratio >= 0.62 else "#0f172a"
+            body.append('<div class="c" style="background:rgba(14,116,144,'
+                        + _dt_css(alpha, 2) + ');color:' + colour + '">'
+                        + str(int(round(value))) + "</div>")
+    legend = "".join("<div><b>" + html.escape(c["code"]) + "</b> · " + html.escape(c["full"]) + "</div>"
+                     for c in causes)
+    return ('<div class="dtheatwrap"><div class="dtheat" style="grid-template-columns:46px repeat('
+            + str(len(causes)) + ',minmax(0,1fr))">'
+            + "".join(head) + "".join(body) + "</div></div>"
+            '<div class="dtlegend">' + legend + "</div>")
+
+
+def _dt_monthly_html(model: Dict[str, Any]) -> str:
+    """أعمدة شهرية على محور من 0 (باش النسب تتقرا بصح) + خط الهدف + الفرق تحت كل شهر."""
+    months = list(model.get("monthly") or [])
+    if not months:
+        return ""
+    target = float(model.get("target") or DT_TARGET)
+    peak = max([float(m["rate"]) for m in months] + [target])
+    # محور من الصفر دايما: 0..8% إلا كان كلشي تحت 8%، وإلا 0..(الأكبر + 1) بالتقريب لنصف نقطة.
+    top = 0.08 if peak <= 0.08 else (math.floor(peak * 200) + 1) / 200.0
+    height = 74.0
+    cols = []
+    for item in months:
+        rate = float(item["rate"])
+        bar = max(2.0, rate / top * height)
+        cols.append('<div class="mcol"><div class="mb' + (" over" if rate > target else "")
+                    + '" style="height:' + _dt_css(bar) + 'px"><span class="mv">'
+                    + _dt_pct(rate, 1) + "</span></div></div>")
+    line = '<div class="dtline" style="bottom:' + _dt_css(target / top * height) + 'px"></div>'
+    labels = []
+    for item in months:
+        delta = (float(item["rate"]) - target) * 100.0
+        kind = "up" if delta > 0.05 else ("down" if delta < -0.05 else "")
+        sign = "+" if delta > 0.05 else ("-" if delta < -0.05 else "")
+        labels.append("<span>" + html.escape(item["label"]) + "<em class=\"" + kind + "\">"
+                      + sign + _dt_fr(abs(delta), 1) + " pt</em></span>")
+    return ('<div class="dtmonths"><div class="dtaxis"><span class="top">'
+            + _dt_pct(top, 0) + '</span><span class="bot">0</span></div>'
+            '<div class="dtbars">' + "".join(cols) + line + "</div></div>"
+            '<div class="dtmlabels">' + "".join(labels) + "</div>")
+
+
+def downtime_page(sess: Dict[str, Any]) -> bytes:
+    """صفحة Down time (المدير + اللي عندو القسم): نفس رأس Prévention وكلشي HTML/CSS."""
+    model = dt_model()
+    total_min = float(model.get("total_min") or 0.0)
+    rate = float(model.get("rate") or 0.0)
+    target = float(model.get("target") or DT_TARGET)
+    days = int(model.get("days") or 0)
+    events = int(model.get("events") or 0)
+    machines = int(model.get("machine_count") or 0)
+    start = model.get("start")
+    end = model.get("end")
+
+    when = ""
+    if model.get("built"):
+        when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(model["built"])))
+    warn = ""
+    if model.get("error"):
+        warn = ('<p class="warn"><b>Le fichier des arrêts n\'a pas pu être lu.</b><br>'
+                + ("Les données affichées viennent de la dernière lecture réussie.</p>"
+                   if model.get("built") else
+                   "Vérifiez le fichier dans le dossier Drive, puis réessayez.</p>"))
+
+    links = ('<div class="links"><a href="/">Catalogue</a>'
+             + ('<a href="/staff">Équipe</a><a href="/online">En ligne</a>'
+                if sess.get("admin") else "")
+             + ('<a href="/prevention">Prévention</a>' if can_use(sess, SEC_PREV) else "")
+             + '<a href="/logout">Sortir</a></div>')
+
+    if not events or start is None or end is None:
+        body = (warn
+                + '<p class="small">Aucun arrêt à afficher pour le moment.</p>'
+                + '<p class="note">Down time · fichier Drive'
+                + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
+                + links)
+        return _auth_page("Down time", "Down time", "", body, support_block(sess))
+
+    period = start.strftime("%d/%m/%Y")
+    if days > 1:
+        period = start.strftime("%d/%m/%Y") + " → " + end.strftime("%d/%m/%Y")
+    machine_rows = [{"label": m["id"], "min": float(m["min"]),
+                     "value": "%d min · %s" % (int(round(float(m["min"]))),
+                                               _dt_plural(int(m["stops"]), "arrêt"))}
+                    for m in (model.get("machines_top") or [])[:DT_TOP_MACHINES]]
+    cause_rows = [{"label": (c["code"] + (" · " + c["short"] if c.get("short") else "")),
+                   "min": float(c["min"]),
+                   "value": "%d min · %s" % (int(round(float(c["min"]))),
+                                             _dt_plural(int(c["stops"]), "arrêt"))}
+                  for c in (model.get("causes_top") or [])[:DT_TOP_CAUSES]]
+    top_machine = max([row["min"] for row in machine_rows] + [1.0])
+    top_cause = max([row["min"] for row in cause_rows] + [1.0])
+    peak_hour = max(range(24), key=lambda hour: float((model.get("hours") or [0.0] * 24)[hour]))
+    peak_min = float((model.get("hours") or [0.0] * 24)[peak_hour])
+    under = rate <= target
+    base = int(model.get("machines_base") or machines)
+    basis = ("Taux = temps d'arrêt ÷ (" + str(base) + " machines × " + str(days) + " jour"
+             + ("s" if days > 1 else "") + " × " + str(int(DT_SHIFT_MIN))
+             + " min) · même base que la feuille result du fichier")
+
+    body = (
+        warn
+        + _dt_priorities_html(model)
+        + '<div class="dtstats">'
+        + '<div class="dtstat wide"><span>Période couverte</span><b>' + html.escape(period)
+        + "</b><span>" + _dt_plural(days, "jour") + " de données</span></div>"
+        + '<div class="dtstat"><span>Arrêts</span><b>' + str(events) + "</b></div>"
+        + '<div class="dtstat"><span>Machines arrêtées</span><b>' + str(machines) + "</b></div>"
+        + '<div class="dtstat"><span>Temps d\'arrêt</span><b>' + _dt_hm(total_min) + "</b></div>"
+        + '<div class="dtstat ' + ("ok" if under else "bad") + '"><span>Taux d\'arrêt</span><b>'
+        + _dt_pct(rate, 2) + "</b><span>cible " + _dt_pct(target, 0) + "</span></div>"
+        + "</div>"
+        + '<p class="dtbasis">' + html.escape(basis) + "</p>"
+        + _dt_sec("Machines les plus arrêtées", "temps d'arrêt total")
+        + _dt_bars(machine_rows, top_machine)
+        + _dt_sec("Causes d'arrêt", "temps d'arrêt total")
+        + _dt_bars(cause_rows, top_cause)
+        + _dt_sec("Machines × causes", "minutes d'arrêt")
+        + _dt_heat_html(model)
+        + _dt_sec("Par heure", "minutes d'arrêt · pic à " + str(peak_hour) + " h ("
+                  + str(int(round(peak_min))) + " min)")
+        + _dt_hours_html(model)
+        + _dt_sec("Par équipe", "part du temps d'arrêt")
+        + _dt_shifts_html(model)
+        + _dt_sec("Tendance mensuelle", "cible " + _dt_pct(target, 0) + " en pointillés")
+        + _dt_monthly_html(model)
+        + '<p class="note">Down time · feuilles data et Sheet2 du fichier Drive'
+        + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
+        + links
+    )
+    return _auth_page("Down time", "Down time", "", body, support_block(sess))
+
 
 def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
     """الصفحة الواحدة (CSS و JS داخليان، بدون أي CDN أو خط خارجي)."""
@@ -7188,6 +7883,24 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     return
                 self._send(
                     prevention_page(sess, (query.get("w") or [""])[0]),
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                )
+                return
+            if path == "/downtime":
+                # v53: المدير دائما، وأي واحد عندو قسم Down time. الباقي: نفس الرفض بحال /staff.
+                if not (sess and can_use(sess, SEC_DT)):
+                    self._send(
+                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        "text/html; charset=utf-8",
+                        send_body,
+                        cache="no-store",
+                        status=403,
+                    )
+                    return
+                self._send(
+                    downtime_page(sess),
                     "text/html; charset=utf-8",
                     send_body,
                     cache="no-store",
