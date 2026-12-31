@@ -4310,6 +4310,43 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .dtmlabels em{display:block;font-style:normal;font-size:8.5px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums}
 .dtmlabels em.up{color:#b91c1c}
 .dtmlabels em.down{color:#15803d}
+/* v54: Plan d'action - بطاقات الماكينات والأبليكاتورات (تحرير سطر بسطر) */
+.dtpl{margin:0}
+.dtplr{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.dtpltabs{display:flex;gap:6px;margin:0 0 10px}
+.dtpltabs label{flex:1 1 0;text-align:center;padding:9px 6px;border-radius:10px;background:#f1f5f9;border:1px solid #e2e8f0;font-size:12px;font-weight:800;color:#475569;cursor:pointer}
+.dtpltabs label b{display:inline-block;margin-left:5px;font-size:10px;background:#e2e8f0;border-radius:999px;padding:1px 6px;color:#334155}
+#dtpl-m:checked ~ .dtpltabs label[for=dtpl-m],#dtpl-a:checked ~ .dtpltabs label[for=dtpl-a]{background:#0e7490;border-color:#0e7490;color:#fff}
+#dtpl-m:checked ~ .dtpltabs label[for=dtpl-m] b,#dtpl-a:checked ~ .dtpltabs label[for=dtpl-a] b{background:rgba(255,255,255,.25);color:#fff}
+.dtplpane{display:none}
+#dtpl-m:checked ~ .dtplpane.pm,#dtpl-a:checked ~ .dtplpane.pa{display:block}
+.dtpcards{display:grid;grid-template-columns:1fr;gap:9px}
+.dtpcard{border:1px solid #e2e8f0;border-radius:12px;padding:11px 12px;background:#fff}
+.dtpcard.hi{border-color:#0e7490;box-shadow:inset 3px 0 0 #0e7490}
+.dtpcard .ph{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 7px}
+.dtpcard .ph b{font-size:14px;letter-spacing:.02em}
+.dtpcard .ph i{font-style:normal;font-size:10px;color:#64748b;font-variant-numeric:tabular-nums;text-align:right}
+.dtpcard .pl{display:grid;grid-template-columns:58px 1fr;gap:7px;font-size:11.5px;line-height:1.45;color:#334155;margin:0 0 5px}
+.dtpcard .pl span{font-size:8.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;padding-top:3px}
+.dtpcard .pl em{display:inline-block;font-style:normal;font-weight:800;font-size:9.5px;background:#e0f2fe;color:#0369a1;border-radius:5px;padding:1px 5px;margin-right:4px}
+.dtpcard .pg{display:grid;grid-template-columns:1fr 1fr;gap:7px 8px;margin:9px 0 0}
+.dtpcard .pg label{display:block;font-size:8.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;min-width:0}
+.dtpcard .pg input,.dtpcard .pg select{display:block;width:100%;min-width:0;height:34px;margin-top:3px;border:1px solid #cbd5e1;border-radius:9px;padding:0 8px;font-size:13px;background:#fff;color:#0f172a}
+.dtpcard .pg select.p25{background:#fef9c3;border-color:#fde68a}
+.dtpcard .pg select.p50{background:#fef3c7;border-color:#fcd34d}
+.dtpcard .pg select.p75{background:#dcfce7;border-color:#86efac}
+.dtpcard .pg select.p100{background:#bbf7d0;border-color:#4ade80}
+.dtpsave{display:block;width:100%;height:38px;margin:9px 0 0;border:0;border-radius:9px;background:#0e7490;color:#fff;font-weight:800;font-size:12px;cursor:pointer}
+.dtpflash{margin:0 0 10px;padding:9px 12px;border-radius:10px;font-size:12px;font-weight:700}
+.dtpflash.ok{background:#dcfce7;color:#15803d}
+.dtpflash.bad{background:#fee2e2;color:#b91c1c}
+.dtpnote{margin:10px 0 0;font-size:10px;color:#64748b;line-height:1.6}
+.dtplink{display:inline-block;margin:10px 0 0;padding:9px 13px;border-radius:10px;background:#0f172a;color:#fff;font-weight:800;font-size:11.5px;text-decoration:none}
+@media (min-width:760px){.dtpcard .pg{grid-template-columns:repeat(4,1fr)}}
+@media (max-width:560px){
+ .dtpcard .pg input,.dtpcard .pg select{height:38px;font-size:16px}
+ .dtpsave{height:42px;font-size:13px}
+}
 """
 
 
@@ -5378,6 +5415,10 @@ async def plan_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 # ---------------------------------------------------------------------------
 # v53: Down time - تحليل التوقفات.
+# v54: Plan d'action (Machines + Applicateurs) تحت الرسومات، بحال ورقة Sheet9:
+#      المشكل والعملية كيتعمرون من ورقة data (أكبر عطل + العملية اللي تدارت عليه أكثر)،
+#      والمسؤول/الأجل/التقدم/الفعالية كيتعمرو من التطبيق وكيتسجلو فـ _plan_action.json
+#      فـ مجلد التوقفات (Drive)، سطر بسطر، تحت قفل. + ورقة طباعة/PDF بالفرنسية.
 # نفس طريقة Prévention: جدول فـ مجلد Drive (الأحدث أولا)، والـ id احتياط. كيتقرا
 # منو ورقة "data" (الأحداث) وورقة "Sheet2" (المعدلات الشهرية)، بكاش ساعة، وآخر
 # قراءة ناجحة كتبقى. الصفحة كلها HTML/CSS: بلا صور، بلا JS، وبلا أي طلب خارجي.
@@ -5540,9 +5581,11 @@ def _dt_header_ok(rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]]) -> bool
 def _dt_columns(rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]]) -> Dict[str, int]:
     """أرقام الأعمدة من سطر العناوين (بالاسم)، وإلا الأرقام المعروفة ديال الملف."""
     header = rows.get(1) or {}
-    cols = {"machine": 3, "code": 5, "stop": 9, "cause": 12, "action": 17, "action_dt": 20}
+    cols = {"machine": 3, "code": 5, "stop": 9, "cause": 12, "action": 17, "action_dt": 20,
+            "app": 6}
     names = {"machineid": "machine", "dt_mac_code": "code", "dt_mac_stop_dt": "stop",
-             "dt_ra_code": "cause", "dt_action_code": "action", "dt_action_dt": "action_dt"}
+             "dt_ra_code": "cause", "dt_action_code": "action", "dt_action_dt": "action_dt",
+             "dt_mac_details": "app"}
     last = 0
     for col, cell in header.items():
         last = max(last, col)
@@ -5555,6 +5598,67 @@ def _dt_columns(rows: Dict[int, Dict[int, Tuple[Any, Optional[str]]]]) -> Dict[s
     if "dur" not in cols:
         cols["dur"] = last + 1  # العمود اللي مورا آخر عنوان (U فـ هاد الملف)
     return cols
+
+
+def _dt_app_code(raw: Any) -> str:
+    """كود الأبليكاتور من DT_Mac_Details: «A82404912.2839» (نفس الشكل ديال ورقة result)."""
+    text = " ".join(str(raw if raw is not None else "").replace("\xa0", " ").split()).upper()
+    if not text or text in ("-", "NONE", "NAN", "0"):
+        return ""
+    if not re.match(r"^[A-Z]{0,2}\d", text):
+        return ""
+    return text.replace(" ", "")
+
+
+def _dt_track(entry: Dict[str, Any], item: Dict[str, Any], mins: float) -> None:
+    """تجميع الأسباب والأعمال داخل ماكينة/أبليكاتور (باش نعمرو Plan d'action)."""
+    causes = entry.setdefault("causes", {})
+    cause = causes.setdefault(item["code"], {"code": item["code"], "short": item["short"],
+                                             "full": item["full"], "min": 0.0, "stops": 0})
+    cause["min"] += mins
+    cause["stops"] += 1
+    action = item.get("act") or ""
+    if action:
+        key = str(item["code"]) + "\x1f" + action
+        acts = entry.setdefault("acts", {})
+        acts[key] = acts.get(key, 0) + 1
+        allacts = entry.setdefault("acts_all", {})
+        allacts[action] = allacts.get(action, 0) + 1
+
+
+def _dt_plan_row(entry: Dict[str, Any], key: str) -> Dict[str, Any]:
+    """سطر Plan d'action: العطل اللي كيدير أكبر وقت، والعملية اللي تدارت عليه أكثر."""
+    causes = entry.get("causes") or {}
+    top: Optional[Dict[str, Any]] = None
+    for cause in causes.values():
+        if top is None or (float(cause["min"]), str(cause["code"])) > (float(top["min"]), str(top["code"])):
+            top = cause
+    best, best_hits = "", 0
+    if top is not None:
+        prefix = str(top["code"]) + "\x1f"
+        for pair, hits in (entry.get("acts") or {}).items():
+            if not str(pair).startswith(prefix):
+                continue
+            label = str(pair)[len(prefix):]
+            if hits > best_hits or (hits == best_hits and label < best):
+                best, best_hits = label, hits
+    if not best:
+        for label, hits in (entry.get("acts_all") or {}).items():
+            if hits > best_hits or (hits == best_hits and str(label) < best):
+                best, best_hits = str(label), hits
+    machines = entry.get("machines") or {}
+    top_machine = max(machines, key=lambda mid: (machines[mid], mid)) if machines else ""
+    return {
+        "id": key,
+        "min": float(entry.get("min") or 0.0), "stops": int(entry.get("stops") or 0),
+        "cause_code": str((top or {}).get("code") or ""),
+        "cause_short": str((top or {}).get("short") or ""),
+        "cause_full": str((top or {}).get("full") or ""),
+        "cause_min": float((top or {}).get("min") or 0.0),
+        "cause_stops": int((top or {}).get("stops") or 0),
+        "action": best, "action_hits": best_hits,
+        "machines": len(machines), "top_machine": top_machine,
+    }
 
 
 def parse_downtime_xlsx(data: bytes) -> Dict[str, Any]:
@@ -5597,8 +5701,13 @@ def parse_downtime_xlsx(data: bytes) -> Dict[str, Any]:
             action = _dt_serial((cells.get(cols["action_dt"]) or (None, None))[0])
             if action is not None and action > stop:
                 secs = (action - stop).total_seconds()
+        app = _dt_app_code((cells.get(cols["app"]) or (None, None))[0])
+        # العملية: التسمية الكاملة ديال DT_Action_Code (فيها الفرنسية) - DT_Action_Description
+        # فـ هاد الملف غير اختصارات («reg»، «RAS»)، إذن ما كتصلحش تكون هي العملية.
+        _act_code, _act_short, action_txt = _dt_label((cells.get(cols["action"]) or (None, None))[0])
         events.append({"stop": stop, "machine": machine, "code": code or "-",
-                       "short": short, "full": full, "secs": float(secs or 0.0)})
+                       "short": short, "full": full, "secs": float(secs or 0.0),
+                       "app": app, "act": action_txt})
     if not events:
         raise ValueError("ما كاين حتى سطر فيه تاريخ التوقف")
 
@@ -5610,19 +5719,30 @@ def parse_downtime_xlsx(data: bytes) -> Dict[str, Any]:
     total_min = total_secs / 60.0
 
     per_machine: Dict[str, Dict[str, Any]] = {}
+    per_app: Dict[str, Dict[str, Any]] = {}
     per_cause: Dict[str, Dict[str, Any]] = {}
     pairs: Dict[str, Dict[str, float]] = {}
     hours = [0.0] * 24
     shifts = {label: 0.0 for label, _, _ in DT_SHIFTS}
     for item in events:
         mins = item["secs"] / 60.0
-        machine = per_machine.setdefault(item["machine"], {"id": item["machine"], "min": 0.0, "stops": 0})
+        machine = per_machine.setdefault(item["machine"], {"id": item["machine"], "min": 0.0, "stops": 0,
+                                                           "causes": {}, "acts": {}, "acts_all": {}})
         machine["min"] += mins
         machine["stops"] += 1
         cause = per_cause.setdefault(item["code"], {"code": item["code"], "short": item["short"],
                                                     "full": item["full"], "min": 0.0, "stops": 0})
         cause["min"] += mins
         cause["stops"] += 1
+        _dt_track(machine, item, mins)
+        if item["app"]:
+            applicator = per_app.setdefault(item["app"], {"id": item["app"], "min": 0.0, "stops": 0,
+                                                          "causes": {}, "acts": {}, "acts_all": {},
+                                                          "machines": {}})
+            applicator["min"] += mins
+            applicator["stops"] += 1
+            applicator["machines"][item["machine"]] = applicator["machines"].get(item["machine"], 0.0) + mins
+            _dt_track(applicator, item, mins)
         bucket = pairs.setdefault(item["machine"], {})
         bucket[item["code"]] = bucket.get(item["code"], 0.0) + mins
         hours[item["stop"].hour] += mins
@@ -5635,6 +5755,9 @@ def parse_downtime_xlsx(data: bytes) -> Dict[str, Any]:
 
     machines_top = sorted(per_machine.values(), key=lambda row: (-row["min"], row["id"]))
     causes_top = sorted(per_cause.values(), key=lambda row: (-row["min"], row["code"]))
+    plan_machines = [_dt_plan_row(row, row["id"]) for row in machines_top]
+    plan_apps = [_dt_plan_row(row, row["id"])
+                 for row in sorted(per_app.values(), key=lambda row: (-row["min"], row["id"]))]
     priority: List[Dict[str, Any]] = []
     running = 0.0
     for cause in causes_top:
@@ -5694,6 +5817,8 @@ def parse_downtime_xlsx(data: bytes) -> Dict[str, Any]:
         "monthly": monthly,
         "priorities": {"codes": [c["code"] for c in priority],
                        "share": (running / total_min) if total_min else 0.0},
+        "plan": {"machines": plan_machines, "apps": plan_apps,
+                 "app_events": sum(1 for item in events if item["app"])},
         "built": int(time.time()), "error": "",
     }
 
@@ -5777,7 +5902,9 @@ def dt_model(force: bool = False) -> Dict[str, Any]:
         return {"events": 0, "machine_count": 0, "total_min": 0.0, "rate": 0.0,
                 "target": DT_TARGET, "machines_top": [], "causes_top": [], "pairs": {},
                 "hours": [0.0] * 24, "shifts": [], "monthly": [], "days": 0,
-                "priorities": {"codes": [], "share": 0.0}, "built": 0, "error": message}
+                "priorities": {"codes": [], "share": 0.0},
+                "plan": {"machines": [], "apps": [], "app_events": 0},
+                "built": 0, "error": message}
     with _DT_LOCK:
         _DT_CACHE["model"] = model
         _DT_CACHE["at"] = time.time()
@@ -5946,7 +6073,436 @@ def _dt_monthly_html(model: Dict[str, Any]) -> str:
             '<div class="dtmlabels">' + "".join(labels) + "</div>")
 
 
-def downtime_page(sess: Dict[str, Any]) -> bytes:
+# ---------------------------------------------------------------------------
+# v54: Plan d'action (machines + applicateurs) - بحال ورقة Sheet9 فـ الإكسيل.
+# المشكل والعملية كيتعمرون من ورقة data، والمسؤول/الأجل/التقدم/الفعالية كيتعمرو
+# من التطبيق وكيتسجلو فـ _plan_action.json فـ نفس مجلد التوقفات (Drive)، بنفس
+# طريقة _users.json. كل سطر كيتسجل بوحدو، تحت قفل، على أحدث نسخة من الملف -
+# إذن جوج تعديلات فـ نفس الوقت ما كيمسحش بعضهم.
+# ---------------------------------------------------------------------------
+DT_PLAN_FILE = re.sub(r"[^A-Za-z0-9._-]", "", _env("PLAN_ACTION_FILE_NAME") or "_plan_action.json") or "_plan_action.json"
+DT_PLAN_PATH_ENV = (_env("PLAN_ACTION_PATH") or "").strip()
+DT_PLAN_FIELDS = (("resp", 40), ("due", 16), ("prog", 5), ("eff", 28))
+DT_PLAN_PROG = ("", "0.25", "0.5", "0.75", "1")
+DT_PLAN_PROG_CLASS = {"": "p0", "0.25": "p25", "0.5": "p50", "0.75": "p75", "1": "p100"}
+_DT_PLAN_LOCK = threading.RLock()
+_DT_PLAN: Dict[str, Any] = {"doc": None, "id": "", "source": "", "at": 0.0}
+_DT_PLAN_PATH_CACHE: Dict[str, str] = {}
+
+
+def plan_action_path() -> str:
+    """مسار الملف المحلي للخطة: PLAN_ACTION_PATH، وإلا /data (وحدة تخزين)، وإلا مجلد التطبيق."""
+    cached = _DT_PLAN_PATH_CACHE.get("path")
+    if cached:
+        return cached
+    if DT_PLAN_PATH_ENV:
+        path = DT_PLAN_PATH_ENV
+    elif os.path.isdir(USERS_VOLUME_DIR) and os.access(USERS_VOLUME_DIR, os.W_OK):
+        path = os.path.join(USERS_VOLUME_DIR, DT_PLAN_FILE)
+    else:
+        path = str(BASE_DIR / DT_PLAN_FILE)
+    _DT_PLAN_PATH_CACHE["path"] = path
+    return path
+
+
+def _dt_plan_doc(doc: Any) -> Dict[str, Any]:
+    """تنظيم الخطة: {v, machines:{id:{resp,due,prog,eff}}, apps:{...}}. أي خسارة = خاوية."""
+    out: Dict[str, Any] = {"v": 1, "machines": {}, "apps": {}}
+    if not isinstance(doc, dict):
+        return out
+    for kind in ("machines", "apps"):
+        block = doc.get(kind)
+        if not isinstance(block, dict):
+            continue
+        for key, row in list(block.items())[:4000]:
+            name = " ".join(str(key if key is not None else "").split())[:40].upper()
+            if not name or not isinstance(row, dict):
+                continue
+            clean: Dict[str, str] = {}
+            for field, cap in DT_PLAN_FIELDS:
+                clean[field] = " ".join(str(row.get(field) or "").split())[:cap]
+            if clean["prog"] not in DT_PLAN_PROG:
+                clean["prog"] = ""
+            if any(clean.values()):
+                out[kind][name] = clean
+    return out
+
+
+def plan_drive_find() -> Optional[str]:
+    """معرّف ملف الخطة داخل مجلد التوقفات، أو None إن لم يوجد."""
+    if not _sa_on():
+        return None
+    q = "name = '%s' and '%s' in parents and trashed = false" % (DT_PLAN_FILE, DT_FOLDER_ID)
+    resp = requests.get(
+        "https://www.googleapis.com/drive/v3/files",
+        params={"q": q, "fields": "files(id,name,modifiedTime)", "pageSize": "10",
+                "supportsAllDrives": "true", "includeItemsFromAllDrives": "true"},
+        headers={"Authorization": "Bearer " + _sa_token(scope=_SA_WRITE_SCOPE)},
+        timeout=25,
+    )
+    resp.raise_for_status()
+    files = (resp.json() or {}).get("files") or []
+    if not files:
+        return None
+    return str(files[0].get("id") or "") or None
+
+
+def plan_drive_read() -> Tuple[Optional[Dict[str, Any]], str]:
+    """(الخطة، "") أو (None، سبب). «absent» إذا ما كانش الملف."""
+    if not _sa_on():
+        return None, "GOOGLE_SA_JSON غير مضبوط"
+    try:
+        fid = _DT_PLAN.get("id") or plan_drive_find()
+        if not fid:
+            return None, "absent"
+        resp = requests.get(
+            "https://www.googleapis.com/drive/v3/files/" + quote(str(fid), safe=""),
+            params={"alt": "media", "supportsAllDrives": "true"},
+            headers={"Authorization": "Bearer " + _sa_token(scope=_SA_WRITE_SCOPE)},
+            timeout=25,
+        )
+        if resp.status_code == 404:
+            _DT_PLAN["id"] = ""
+            return None, "absent"
+        if resp.status_code != 200:
+            return None, _drive_err(resp)
+        _DT_PLAN["id"] = str(fid)
+        return _dt_plan_doc(json.loads(resp.content.decode("utf-8"))), ""
+    except requests.RequestException as exc:
+        return None, "réseau · %s" % type(exc).__name__
+    except Exception as exc:  # noqa: BLE001
+        return None, "lecture · %s" % type(exc).__name__
+
+
+def plan_drive_write(doc: Dict[str, Any]) -> str:
+    """يكتب الخطة فـ Drive. يرجع "" عند النجاح أو سبب الفشل."""
+    if not _sa_on():
+        return "GOOGLE_SA_JSON غير مضبوط"
+    body = json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8")
+    token = _sa_token(scope=_SA_WRITE_SCOPE)
+    try:
+        fid = _DT_PLAN.get("id") or plan_drive_find()
+        if fid:
+            resp = requests.patch(
+                "https://www.googleapis.com/upload/drive/v3/files/" + quote(str(fid), safe=""),
+                params={"uploadType": "media", "supportsAllDrives": "true", "fields": "id,modifiedTime"},
+                headers={"Authorization": "Bearer " + token, "Content-Type": "application/json; charset=UTF-8"},
+                data=body,
+                timeout=30,
+            )
+            if resp.status_code == 200:
+                _DT_PLAN["id"] = str(fid)
+                return ""
+            if resp.status_code != 404:
+                return _drive_err(resp)
+            _DT_PLAN["id"] = ""  # الملف تمسح: كنعاودو نصنعوه
+        boundary = "aounik2planboundary"
+        meta = json.dumps({"name": DT_PLAN_FILE, "parents": [DT_FOLDER_ID],
+                           "mimeType": "application/json"}, ensure_ascii=False).encode("utf-8")
+        payload = (
+            b"--" + boundary.encode() + b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            + meta
+            + b"\r\n--" + boundary.encode() + b"\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+            + body
+            + b"\r\n--" + boundary.encode() + b"--\r\n"
+        )
+        resp = requests.post(
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "multipart", "supportsAllDrives": "true", "fields": "id"},
+            headers={"Authorization": "Bearer " + token,
+                     "Content-Type": "multipart/related; boundary=" + boundary},
+            data=payload,
+            timeout=30,
+        )
+        if resp.status_code not in (200, 201):
+            return _drive_err(resp)
+        _DT_PLAN["id"] = str((resp.json() or {}).get("id") or "")
+        return ""
+    except requests.RequestException as exc:
+        return "réseau · %s" % type(exc).__name__
+    except Exception as exc:  # noqa: BLE001
+        return "écriture · %s" % type(exc).__name__
+
+
+def plan_file_read() -> Tuple[Optional[Dict[str, Any]], str]:
+    try:
+        with open(plan_action_path(), "rb") as fh:
+            return _dt_plan_doc(json.loads(fh.read().decode("utf-8"))), ""
+    except FileNotFoundError:
+        return None, "absent"
+    except (OSError, ValueError) as exc:
+        return None, "fichier · %s" % type(exc).__name__
+
+
+def plan_file_write(doc: Dict[str, Any]) -> str:
+    """كتابة ذرية (tmp + replace) باش الملف ما يتخسرش إلا طاحت العملية."""
+    path = plan_action_path()
+    try:
+        tmp = path + ".tmp"
+        with open(tmp, "wb") as fh:
+            fh.write(json.dumps(doc, ensure_ascii=False, indent=1).encode("utf-8"))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        return ""
+    except OSError as exc:
+        return "fichier · %s" % type(exc).__name__
+
+
+def plan_action_read() -> Tuple[Dict[str, Any], str, str]:
+    """(الخطة، المصدر: drive/file/memo/"", سبب تقني). كتقرا من Drive عند كل قراءة."""
+    doc, drive_err = plan_drive_read()
+    if doc is not None:
+        with _DT_PLAN_LOCK:
+            _DT_PLAN.update({"doc": doc, "source": "drive", "at": time.time()})
+        return doc, "drive", ""
+    local, file_err = plan_file_read()
+    if local is not None:
+        with _DT_PLAN_LOCK:
+            _DT_PLAN.update({"doc": local, "source": "file", "at": time.time()})
+        return local, "file", ""
+    with _DT_PLAN_LOCK:
+        cached = _DT_PLAN.get("doc")
+        cached_source = str(_DT_PLAN.get("source") or "")
+    if cached is not None:
+        return cached, cached_source, ""
+    return _dt_plan_doc(None), "", "drive: %s · fichier: %s" % (drive_err, file_err)
+
+
+def plan_action_save(kind: str, key: str, form: Dict[str, str]) -> str:
+    """تسجيل سطر واحد: كنقراو أحدث نسخة، كنبدلو غير هاد السطر، ومن بعد كنكتبو."""
+    kind = "apps" if str(kind).strip().lower() == "a" else (
+        "machines" if str(kind).strip().lower() == "m" else "")
+    name = " ".join(str(key or "").split())[:40].upper()
+    if not kind or not name:
+        return "ligne inconnue"
+    row: Dict[str, str] = {}
+    for field, cap in DT_PLAN_FIELDS:
+        row[field] = " ".join(str(form.get(field) or "").split())[:cap]
+    if row["prog"] not in DT_PLAN_PROG:
+        row["prog"] = ""
+    with _DT_PLAN_LOCK:
+        current, _source, _err = plan_action_read()
+        doc = _dt_plan_doc(current)
+        if any(row.values()):
+            doc[kind][name] = row
+        else:
+            doc[kind].pop(name, None)
+        error = plan_drive_write(doc)
+        stored = "drive"
+        if error:
+            local_err = plan_file_write(doc)
+            if local_err:
+                log.warning("Plan d'action: ما تسجلش لا فـ Drive (%s) لا فـ الملف (%s)", error, local_err)
+                return "fichier non accessible"
+            stored = "file"
+        _DT_PLAN.update({"doc": doc, "source": stored, "at": time.time()})
+    log.info("Plan d'action: %s %s enregistré (%s)", kind, name, stored)
+    return ""
+
+
+def _dt_plan_rows_html(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
+                       prio: set) -> str:
+    """بطاقات: كل ماكينة/أبليكاتور بطاقة، وكل بطاقة فورم بوحدها (form= على الحقول)
+    باش السطر يتسجل وحدو بلا ما يمس سطور آخرين."""
+    stored_all = (doc.get("apps") if kind == "a" else doc.get("machines")) or {}
+    out: List[str] = []
+    for pos, row in enumerate(rows, 1):
+        key = str(row.get("id") or "")
+        stored = stored_all.get(key) or {}
+        form_id = "pf" + kind + str(pos)
+        prog = str(stored.get("prog") or "")
+        if prog not in DT_PLAN_PROG:
+            prog = ""
+        options = []
+        for value, label in (("", "—"), ("0.25", "25 %"), ("0.5", "50 %"),
+                             ("0.75", "75 %"), ("1", "100 %")):
+            options.append('<option value="' + value + '"'
+                           + (' selected' if value == prog else "") + ">" + label + "</option>")
+        cls = "dtpcard" + (" hi" if str(row.get("cause_code") or "") in prio else "")
+        extra = ""
+        if kind == "a" and row.get("top_machine"):
+            extra = " · " + html.escape(str(row["top_machine"]))
+        out.append(
+            '<div class="' + cls + '">'
+            + '<form id="' + form_id + '" method="post" action="/downtime/plan">'
+            + '<input type="hidden" name="t" value="' + kind + '">'
+            + '<input type="hidden" name="k" value="' + html.escape(key) + '"></form>'
+            + '<div class="ph"><b>' + html.escape(key) + "</b><i>"
+            + _dt_hm(float(row.get("min") or 0.0)) + " · "
+            + _dt_plural(int(row.get("stops") or 0), "arrêt") + extra + "</i></div>"
+            + '<div class="pl"><span>Problème</span><div><em>'
+            + html.escape(str(row.get("cause_code") or "-")) + "</em>"
+            + html.escape(str(row.get("cause_full") or "")) + "</div></div>"
+            + '<div class="pl"><span>Action</span><div>'
+            + html.escape(str(row.get("action") or "—")) + "</div></div>"
+            + '<div class="pg">'
+            + '<label>Responsable<input form="' + form_id + '" type="text" name="resp" maxlength="40" value="'
+            + html.escape(str(stored.get("resp") or "")) + '" placeholder="—"></label>'
+            + '<label>Échéance<input form="' + form_id + '" type="text" name="due" maxlength="16" value="'
+            + html.escape(str(stored.get("due") or "")) + '" placeholder="W41"></label>'
+            + '<label>Avancement<select form="' + form_id + '" name="prog" class="'
+            + DT_PLAN_PROG_CLASS.get(prog, "p0") + '">' + "".join(options) + "</select></label>"
+            + '<label>Efficacité<input form="' + form_id + '" type="text" name="eff" maxlength="28" value="'
+            + html.escape(str(stored.get("eff") or "")) + '" placeholder="—"></label>'
+            + "</div>"
+            + '<button form="' + form_id + '" class="dtpsave" type="submit">Enregistrer</button>'
+            + "</div>"
+        )
+    return "".join(out)
+
+
+def _dt_plan_table(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
+                   prio: set, first: str) -> str:
+    if not rows:
+        return '<p class="small">Aucune ligne.</p>'
+    return ('<div class="dtpcards">' + _dt_plan_rows_html(rows, kind, doc, prio) + "</div>")
+
+
+def _dt_plan_html(model: Dict[str, Any], msg: str = "", tab: str = "") -> str:
+    """بلوك Plan d'action: تبويبين (Machines / Applicateurs) + الحفظ سطر بسطر."""
+    plan = model.get("plan") or {}
+    machines = list(plan.get("machines") or [])
+    apps = list(plan.get("apps") or [])
+    if not machines and not apps:
+        return ""
+    doc, source, _err = plan_action_read()
+    prio = {str(code) for code in ((model.get("priorities") or {}).get("codes") or [])}
+    events = int(model.get("events") or 0)
+    app_events = int(plan.get("app_events") or 0)
+    flash = ""
+    if msg == "ok":
+        flash = '<p class="dtpflash ok">Ligne enregistrée.</p>'
+    elif msg:
+        flash = '<p class="dtpflash bad">Non enregistré : ' + html.escape(str(msg)[:140]) + "</p>"
+    if source == "drive":
+        where = "Enregistré dans Drive (" + html.escape(DT_PLAN_FILE) + ")"
+    elif source == "file":
+        where = ("Enregistré sur le serveur (" + html.escape(DT_PLAN_FILE)
+                 + ") · écriture dans Drive indisponible")
+    else:
+        where = "Rien d'enregistré pour l'instant"
+    note = where + " · chaque ligne s'enregistre seule"
+    if events:
+        note += (" · applicateur renseigné sur " + str(app_events) + " des " + str(events) + " arrêts")
+    return (
+        flash
+        + '<div class="dtpl">'
+        + '<input class="dtplr" type="radio" name="dtpl" id="dtpl-m"'
+        + (' checked' if tab != "a" else "") + ">"
+        + '<input class="dtplr" type="radio" name="dtpl" id="dtpl-a"'
+        + (' checked' if tab == "a" else "") + ">"
+        + '<div class="dtpltabs">'
+        + '<label for="dtpl-m">Machines<b>' + str(len(machines)) + "</b></label>"
+        + '<label for="dtpl-a">Applicateurs<b>' + str(len(apps)) + "</b></label>"
+        + "</div>"
+        + '<div class="dtplpane pm">' + _dt_plan_table(machines, "m", doc, prio, "Machine") + "</div>"
+        + '<div class="dtplpane pa">' + _dt_plan_table(apps, "a", doc, prio, "Applicateur") + "</div>"
+        + '<p class="dtpnote">' + note + "</p>"
+        + '<a class="dtplink" href="/downtime/plan" target="_blank" rel="noopener">Imprimer / PDF</a>'
+        + "</div>"
+    )
+
+
+def plan_sheet_page(sess: Dict[str, Any]) -> bytes:
+    """v54: نسخة للطباعة/PDF بالفرنسية - نفس أعمدة Sheet9 فـ ملف الإكسيل."""
+    model = dt_model()
+    plan = model.get("plan") or {}
+    doc, _source, _err = plan_action_read()
+    total_min = float(model.get("total_min") or 0.0)
+    events = int(model.get("events") or 0)
+    rate = float(model.get("rate") or 0.0)
+    start, end = model.get("start"), model.get("end")
+    period = ""
+    if start is not None and end is not None:
+        period = start.strftime("%d/%m/%Y")
+        if int(model.get("days") or 1) > 1:
+            period += " → " + end.strftime("%d/%m/%Y")
+    name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
+    printed = time.strftime("%d/%m/%Y %H:%M")
+
+    def block(rows: List[Dict[str, Any]], kind: str, title: str, first: str) -> str:
+        stored_all = (doc.get("apps") if kind == "a" else doc.get("machines")) or {}
+        body = []
+        for row in rows:
+            key = str(row.get("id") or "")
+            stored = stored_all.get(key) or {}
+            prog = str(stored.get("prog") or "")
+            try:
+                done = float(prog) if prog else 0.0
+            except ValueError:
+                done = 0.0
+            boxes = "".join('<td class="c"><i class="ck' + (" on" if done >= step else "") + '"></i></td>'
+                            for step in (0.25, 0.5, 0.75, 1.0))
+            body.append(
+                '<tr><td class="k"><b>' + html.escape(key) + "</b><i>" + _dt_hm(float(row.get("min") or 0.0))
+                + " · " + str(int(row.get("stops") or 0)) + " arr.</i></td>"
+                + "<td><b>" + html.escape(str(row.get("cause_code") or "-")) + "</b> "
+                + html.escape(str(row.get("cause_full") or "")) + "</td>"
+                + "<td>" + html.escape(str(row.get("action") or "—")) + "</td>"
+                + "<td>" + html.escape(str(stored.get("resp") or "")) + "</td>"
+                + '<td class="c">' + html.escape(str(stored.get("due") or "")) + "</td>"
+                + boxes
+                + "<td>" + html.escape(str(stored.get("eff") or "")) + "</td></tr>"
+            )
+        if not body:
+            return ""
+        return ('<h2>' + html.escape(title) + " <span>" + str(len(rows)) + "</span></h2>"
+                '<table><colgroup><col class="w1"><col class="w2"><col class="w3"><col class="w4">'
+                '<col class="w5"><col class="w6"><col class="w6"><col class="w6"><col class="w6">'
+                '<col class="w7"></colgroup>'
+                "<thead><tr><th class=\"k\">" + html.escape(first) + "</th><th>Problème</th>"
+                "<th>Action</th><th>Responsable</th><th class=\"c\">Échéance</th>"
+                "<th class=\"c\">0,25</th><th class=\"c\">0,5</th><th class=\"c\">0,75</th>"
+                '<th class="c">1</th><th>Efficacité</th></tr></thead><tbody>'
+                + "".join(body) + "</tbody></table>")
+
+    sheets = (block(list(plan.get("machines") or []), "m", "Machines", "Machine")
+              + block(list(plan.get("apps") or []), "a", "Applicateurs", "Applicateur"))
+    if not sheets:
+        sheets = '<p class="empty">Aucune donnée.</p>'
+    css = (
+        "*{box-sizing:border-box}"
+        'body{margin:0;padding:14px 16px 30px;font:12px/1.45 -apple-system,"Segoe UI",Roboto,Arial,sans-serif;'
+        "color:#0f172a;background:#fff}"
+        "header h1{font-size:16px;margin:0 0 3px}header p{margin:0;color:#475569;font-size:11px}"
+        "header p.meta{color:#94a3b8;font-size:10px;margin-top:2px}"
+        "h2{font-size:12.5px;margin:16px 0 6px;text-transform:uppercase;letter-spacing:.06em;color:#0e7490}"
+        "h2 span{background:#e2e8f0;color:#334155;border-radius:999px;padding:1px 7px;font-size:10px;margin-left:4px}"
+        "table{width:100%;border-collapse:collapse;font-size:10px}"
+        "th,td{border:1px solid #94a3b8;padding:4px 5px;vertical-align:top;text-align:left}"
+        "th{background:#e2e8f0;font-size:9px;text-transform:uppercase;letter-spacing:.03em}"
+        "td.c,th.c{text-align:center;white-space:nowrap}"
+        "td.k b{display:block}td.k i{display:block;font-style:normal;color:#475569;font-size:9px}"
+        "td i.ck{display:inline-block;width:10px;height:10px;border:1px solid #334155;border-radius:2px}"
+        "td i.ck.on{background:#0f172a}"
+        ".w1{width:8%}.w2{width:20%}.w3{width:27%}.w4{width:10%}.w5{width:6%}"
+        ".w6{width:4.5%}.w7{width:11%}"
+        ".bar{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:0 0 10px}"
+        ".bar a{font-size:11px;color:#0e7490;text-decoration:none;font-weight:700}"
+        ".bar button{border:0;border-radius:8px;background:#0e7490;color:#fff;font-weight:800;"
+        "font-size:12px;padding:8px 12px}"
+        "tr{break-inside:avoid}"
+        "@media print{body{padding:0}.bar{display:none}@page{size:A4 landscape;margin:9mm}"
+        "th{-webkit-print-color-adjust:exact;print-color-adjust:exact}}"
+    )
+    page = (
+        '<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<meta name="robots" content="noindex"><title>Plan d\'action · ' + name + "</title>"
+        "<style>" + css + "</style></head><body>"
+        '<div class="bar"><a href="/downtime">← Down time</a>'
+        '<button onclick="window.print()">Imprimer / PDF</button></div>'
+        "<header><h1>Plan d'action — arrêts machines</h1>"
+        "<p>" + name + " · " + html.escape(period) + " · " + str(events) + " arrêts · "
+        + _dt_hm(total_min) + " · taux " + _dt_pct(rate, 2) + "</p>"
+        '<p class="meta">Édité le ' + html.escape(printed) + "</p></header>"
+        + sheets + "</body></html>"
+    )
+    return page.encode("utf-8")
+
+
+def downtime_page(sess: Dict[str, Any], msg: str = "", tab: str = "") -> bytes:
     """صفحة Down time (المدير + اللي عندو القسم): نفس رأس Prévention وكلشي HTML/CSS."""
     model = dt_model()
     total_min = float(model.get("total_min") or 0.0)
@@ -6030,7 +6586,11 @@ def downtime_page(sess: Dict[str, Any]) -> bytes:
         + _dt_shifts_html(model)
         + _dt_sec("Tendance mensuelle", "cible " + _dt_pct(target, 0) + " en pointillés")
         + _dt_monthly_html(model)
+        + '<div id="plan"></div>'
+        + _dt_sec("Plan d'action", "chaque ligne s'enregistre seule")
+        + _dt_plan_html(model, msg, tab)
         + '<p class="note">Down time · feuilles data et Sheet2 du fichier Drive'
+        + " · plan d'action dans " + html.escape(DT_PLAN_FILE)
         + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
         + links
     )
@@ -7615,6 +8175,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if path == "/me/code":
             self._handle_me()
             return
+        if path == "/downtime/plan":
+            self._handle_plan()
+            return
         self.close_connection = True
         self._send(
             b'{"error":"not found"}',
@@ -7748,6 +8311,24 @@ class CatalogHandler(BaseHTTPRequestHandler):
             return
         err = users_change_own_code(sess["name"], form.get("current", ""), form.get("new1", ""))
         self._redirect("/me?m=" + quote(err or "code", safe=""))
+
+    def _handle_plan(self) -> None:
+        """v54: تسجيل سطر واحد من Plan d'action (نفس بوابة /downtime: SEC_DT)."""
+        sess = session_of(self)
+        if not (sess and can_use(sess, SEC_DT)) or not self._same_origin():
+            self._send(
+                forbidden_page("Cette page est réservée à l'administrateur."),
+                "text/html; charset=utf-8",
+                True,
+                cache="no-store",
+                status=403,
+            )
+            return
+        form = self._form()
+        kind = (form.get("t") or "").strip().lower()
+        err = plan_action_save(kind, form.get("k") or "", form)
+        self._redirect("/downtime?pm=" + quote(err or "ok", safe="")
+                       + "&pt=" + quote(kind, safe="") + "#plan")
 
     def _handle_login(self) -> None:
         try:
@@ -7900,7 +8481,25 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     )
                     return
                 self._send(
-                    downtime_page(sess),
+                    downtime_page(sess, (query.get("pm") or [""])[0], (query.get("pt") or [""])[0]),
+                    "text/html; charset=utf-8",
+                    send_body,
+                    cache="no-store",
+                )
+                return
+            if path == "/downtime/plan":
+                # v54: ورقة الطباعة/PDF ديال Plan d'action - نفس بوابة /downtime.
+                if not (sess and can_use(sess, SEC_DT)):
+                    self._send(
+                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        "text/html; charset=utf-8",
+                        send_body,
+                        cache="no-store",
+                        status=403,
+                    )
+                    return
+                self._send(
+                    plan_sheet_page(sess),
                     "text/html; charset=utf-8",
                     send_body,
                     cache="no-store",
