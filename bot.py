@@ -4310,42 +4310,47 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .dtmlabels em{display:block;font-style:normal;font-size:8.5px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums}
 .dtmlabels em.up{color:#b91c1c}
 .dtmlabels em.down{color:#15803d}
-/* v54: Plan d'action - بطاقات الماكينات والأبليكاتورات (تحرير سطر بسطر) */
+/* v54.1: Plan d'action - جدول (5 سطور) للماكينات والأبليكاتورات، تحرير سطر بسطر */
 .dtpl{margin:0}
-.dtplr{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-.dtpltabs{display:flex;gap:6px;margin:0 0 10px}
-.dtpltabs label{flex:1 1 0;text-align:center;padding:9px 6px;border-radius:10px;background:#f1f5f9;border:1px solid #e2e8f0;font-size:12px;font-weight:800;color:#475569;cursor:pointer}
-.dtpltabs label b{display:inline-block;margin-left:5px;font-size:10px;background:#e2e8f0;border-radius:999px;padding:1px 6px;color:#334155}
-#dtpl-m:checked ~ .dtpltabs label[for=dtpl-m],#dtpl-a:checked ~ .dtpltabs label[for=dtpl-a]{background:#0e7490;border-color:#0e7490;color:#fff}
-#dtpl-m:checked ~ .dtpltabs label[for=dtpl-m] b,#dtpl-a:checked ~ .dtpltabs label[for=dtpl-a] b{background:rgba(255,255,255,.25);color:#fff}
-.dtplpane{display:none}
-#dtpl-m:checked ~ .dtplpane.pm,#dtpl-a:checked ~ .dtplpane.pa{display:block}
-.dtpcards{display:grid;grid-template-columns:1fr;gap:9px}
-.dtpcard{border:1px solid #e2e8f0;border-radius:12px;padding:11px 12px;background:#fff}
-.dtpcard.hi{border-color:#0e7490;box-shadow:inset 3px 0 0 #0e7490}
-.dtpcard .ph{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 0 7px}
-.dtpcard .ph b{font-size:14px;letter-spacing:.02em}
-.dtpcard .ph i{font-style:normal;font-size:10px;color:#64748b;font-variant-numeric:tabular-nums;text-align:right}
-.dtpcard .pl{display:grid;grid-template-columns:58px 1fr;gap:7px;font-size:11.5px;line-height:1.45;color:#334155;margin:0 0 5px}
-.dtpcard .pl span{font-size:8.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;padding-top:3px}
-.dtpcard .pl em{display:inline-block;font-style:normal;font-weight:800;font-size:9.5px;background:#e0f2fe;color:#0369a1;border-radius:5px;padding:1px 5px;margin-right:4px}
-.dtpcard .pg{display:grid;grid-template-columns:1fr 1fr;gap:7px 8px;margin:9px 0 0}
-.dtpcard .pg label{display:block;font-size:8.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#94a3b8;min-width:0}
-.dtpcard .pg input,.dtpcard .pg select{display:block;width:100%;min-width:0;height:34px;margin-top:3px;border:1px solid #cbd5e1;border-radius:9px;padding:0 8px;font-size:13px;background:#fff;color:#0f172a}
-.dtpcard .pg select.p25{background:#fef9c3;border-color:#fde68a}
-.dtpcard .pg select.p50{background:#fef3c7;border-color:#fcd34d}
-.dtpcard .pg select.p75{background:#dcfce7;border-color:#86efac}
-.dtpcard .pg select.p100{background:#bbf7d0;border-color:#4ade80}
-.dtpsave{display:block;width:100%;height:38px;margin:9px 0 0;border:0;border-radius:9px;background:#0e7490;color:#fff;font-weight:800;font-size:12px;cursor:pointer}
+.dtph{display:flex;align-items:baseline;gap:8px;margin:16px 0 7px;font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#0e7490}
+.dtpl .dtph:first-child{margin-top:0}
+.dtph i{font-style:normal;font-size:9.5px;font-weight:700;letter-spacing:.02em;text-transform:none;color:#94a3b8}
+.dtptblwrap{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;border:1px solid #e2e8f0;border-radius:12px;background:#fff}
+.dtptbl{width:100%;min-width:820px;border-collapse:collapse;font-size:11.5px;color:#334155}
+.dtptbl th,.dtptbl td{padding:7px 8px;border-bottom:1px solid #eef2f7;text-align:left;vertical-align:middle}
+.dtptbl thead th{background:#f1f5f9;font-size:8.5px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:#64748b;white-space:nowrap}
+.dtptbl tbody tr:last-child td{border-bottom:0}
+.dtptbl td.k,.dtptbl th.k{position:sticky;left:0;z-index:1;background:#fff;min-width:98px;border-right:1px solid #e2e8f0;box-shadow:6px 0 6px -6px rgba(15,23,42,.3)}
+.dtptbl thead th.k{background:#f1f5f9;z-index:2}
+.dtptbl tr.hi td.k{box-shadow:inset 3px 0 0 #0e7490,6px 0 6px -6px rgba(15,23,42,.3)}
+.dtptbl td.k b{display:block;font-size:13px;color:#0f172a;letter-spacing:.02em}
+.dtptbl td.k i{display:block;margin-top:1px;font-style:normal;font-size:9.5px;color:#64748b;font-variant-numeric:tabular-nums}
+.dtptbl td.pr{min-width:158px;max-width:200px;line-height:1.4}
+.dtptbl td.ac{min-width:190px;max-width:240px;line-height:1.4}
+.dtptbl td.pr em{display:inline-block;font-style:normal;font-weight:800;font-size:9px;background:#e0f2fe;color:#0369a1;border-radius:5px;padding:1px 5px;margin-right:4px}
+.dtptbl input,.dtptbl select{display:block;width:100%;min-width:0;height:32px;border:1px solid #cbd5e1;border-radius:8px;padding:0 7px;font-size:12px;background:#fff;color:#0f172a}
+.dtptbl td.rs input{min-width:112px}
+.dtptbl td.du input{min-width:72px}
+.dtptbl td.av select{min-width:86px}
+.dtptbl td.ef input{min-width:112px}
+.dtptbl select.p25{background:#fef9c3;border-color:#fde68a}
+.dtptbl select.p50{background:#fef3c7;border-color:#fcd34d}
+.dtptbl select.p75{background:#dcfce7;border-color:#86efac}
+.dtptbl select.p100{background:#bbf7d0;border-color:#4ade80}
+.dtptbl td.sv{width:46px;text-align:center}
+.dtpsave{display:inline-block;width:36px;height:32px;border:0;border-radius:8px;background:#0e7490;color:#fff;font-weight:800;font-size:15px;line-height:1;cursor:pointer}
+.dtpsave:active{background:#0b5f75}
+.dtpscroll{display:none;margin:6px 0 0;font-size:9.5px;color:#94a3b8}
 .dtpflash{margin:0 0 10px;padding:9px 12px;border-radius:10px;font-size:12px;font-weight:700}
 .dtpflash.ok{background:#dcfce7;color:#15803d}
 .dtpflash.bad{background:#fee2e2;color:#b91c1c}
 .dtpnote{margin:10px 0 0;font-size:10px;color:#64748b;line-height:1.6}
 .dtplink{display:inline-block;margin:10px 0 0;padding:9px 13px;border-radius:10px;background:#0f172a;color:#fff;font-weight:800;font-size:11.5px;text-decoration:none}
-@media (min-width:760px){.dtpcard .pg{grid-template-columns:repeat(4,1fr)}}
-@media (max-width:560px){
- .dtpcard .pg input,.dtpcard .pg select{height:38px;font-size:16px}
- .dtpsave{height:42px;font-size:13px}
+@media (max-width:640px){
+ .dtpscroll{display:block}
+ .dtptbl{min-width:900px}
+ .dtptbl input,.dtptbl select{height:38px;font-size:16px}
+ .dtpsave{height:38px;font-size:16px}
 }
 """
 
@@ -6085,6 +6090,7 @@ DT_PLAN_PATH_ENV = (_env("PLAN_ACTION_PATH") or "").strip()
 DT_PLAN_FIELDS = (("resp", 40), ("due", 16), ("prog", 5), ("eff", 28))
 DT_PLAN_PROG = ("", "0.25", "0.5", "0.75", "1")
 DT_PLAN_PROG_CLASS = {"": "p0", "0.25": "p25", "0.5": "p50", "0.75": "p75", "1": "p100"}
+DT_PLAN_TOP = 5  # غير 5 سطور فـ كل جدول: اللي عندهم أكبر مجموع دقايق توقف
 _DT_PLAN_LOCK = threading.RLock()
 _DT_PLAN: Dict[str, Any] = {"doc": None, "id": "", "source": "", "at": 0.0}
 _DT_PLAN_PATH_CACHE: Dict[str, str] = {}
@@ -6301,12 +6307,15 @@ def plan_action_save(kind: str, key: str, form: Dict[str, str]) -> str:
     return ""
 
 
-def _dt_plan_rows_html(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
-                       prio: set) -> str:
-    """بطاقات: كل ماكينة/أبليكاتور بطاقة، وكل بطاقة فورم بوحدها (form= على الحقول)
+def _dt_plan_table(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
+                   prio: set, first: str) -> str:
+    """جدول حقيقي (5 سطور) بنفس أعمدة Sheet9. كل سطر عندو فورم بوحدو (form= على الحقول)
     باش السطر يتسجل وحدو بلا ما يمس سطور آخرين."""
+    if not rows:
+        return '<p class="small">Aucune ligne.</p>'
     stored_all = (doc.get("apps") if kind == "a" else doc.get("machines")) or {}
-    out: List[str] = []
+    forms: List[str] = []
+    body: List[str] = []
     for pos, row in enumerate(rows, 1):
         key = str(row.get("id") or "")
         stored = stored_all.get(key) or {}
@@ -6319,51 +6328,51 @@ def _dt_plan_rows_html(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any
                              ("0.75", "75 %"), ("1", "100 %")):
             options.append('<option value="' + value + '"'
                            + (' selected' if value == prog else "") + ">" + label + "</option>")
-        cls = "dtpcard" + (" hi" if str(row.get("cause_code") or "") in prio else "")
-        extra = ""
-        if kind == "a" and row.get("top_machine"):
-            extra = " · " + html.escape(str(row["top_machine"]))
-        out.append(
-            '<div class="' + cls + '">'
-            + '<form id="' + form_id + '" method="post" action="/downtime/plan">'
+        forms.append(
+            '<form id="' + form_id + '" method="post" action="/downtime/plan">'
             + '<input type="hidden" name="t" value="' + kind + '">'
             + '<input type="hidden" name="k" value="' + html.escape(key) + '"></form>'
-            + '<div class="ph"><b>' + html.escape(key) + "</b><i>"
-            + _dt_hm(float(row.get("min") or 0.0)) + " · "
-            + _dt_plural(int(row.get("stops") or 0), "arrêt") + extra + "</i></div>"
-            + '<div class="pl"><span>Problème</span><div><em>'
-            + html.escape(str(row.get("cause_code") or "-")) + "</em>"
-            + html.escape(str(row.get("cause_full") or "")) + "</div></div>"
-            + '<div class="pl"><span>Action</span><div>'
-            + html.escape(str(row.get("action") or "—")) + "</div></div>"
-            + '<div class="pg">'
-            + '<label>Responsable<input form="' + form_id + '" type="text" name="resp" maxlength="40" value="'
-            + html.escape(str(stored.get("resp") or "")) + '" placeholder="—"></label>'
-            + '<label>Échéance<input form="' + form_id + '" type="text" name="due" maxlength="16" value="'
-            + html.escape(str(stored.get("due") or "")) + '" placeholder="W41"></label>'
-            + '<label>Avancement<select form="' + form_id + '" name="prog" class="'
-            + DT_PLAN_PROG_CLASS.get(prog, "p0") + '">' + "".join(options) + "</select></label>"
-            + '<label>Efficacité<input form="' + form_id + '" type="text" name="eff" maxlength="28" value="'
-            + html.escape(str(stored.get("eff") or "")) + '" placeholder="—"></label>'
-            + "</div>"
-            + '<button form="' + form_id + '" class="dtpsave" type="submit">Enregistrer</button>'
-            + "</div>"
         )
-    return "".join(out)
-
-
-def _dt_plan_table(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
-                   prio: set, first: str) -> str:
-    if not rows:
-        return '<p class="small">Aucune ligne.</p>'
-    return ('<div class="dtpcards">' + _dt_plan_rows_html(rows, kind, doc, prio) + "</div>")
+        cls = ' class="hi"' if str(row.get("cause_code") or "") in prio else ""
+        body.append(
+            "<tr" + cls + ">"
+            + '<td class="k"><b>' + html.escape(key) + "</b><i>"
+            + _dt_hm(float(row.get("min") or 0.0)) + " · "
+            + _dt_plural(int(row.get("stops") or 0), "arrêt") + "</i></td>"
+            + '<td class="pr"><em>' + html.escape(str(row.get("cause_code") or "-")) + "</em>"
+            + html.escape(str(row.get("cause_full") or "")) + "</td>"
+            + '<td class="ac">' + html.escape(str(row.get("action") or "—")) + "</td>"
+            + '<td class="rs"><input form="' + form_id + '" type="text" name="resp" maxlength="40" value="'
+            + html.escape(str(stored.get("resp") or "")) + '" placeholder="—" aria-label="Responsable"></td>'
+            + '<td class="du"><input form="' + form_id + '" type="text" name="due" maxlength="16" value="'
+            + html.escape(str(stored.get("due") or "")) + '" placeholder="W41" aria-label="Échéance"></td>'
+            + '<td class="av"><select form="' + form_id + '" name="prog" class="'
+            + DT_PLAN_PROG_CLASS.get(prog, "p0") + '" aria-label="Avancement">'
+            + "".join(options) + "</select></td>"
+            + '<td class="ef"><input form="' + form_id + '" type="text" name="eff" maxlength="28" value="'
+            + html.escape(str(stored.get("eff") or "")) + '" placeholder="—" aria-label="Efficacité"></td>'
+            + '<td class="sv"><button form="' + form_id + '" class="dtpsave" type="submit"'
+            + ' title="Enregistrer cette ligne" aria-label="Enregistrer '
+            + html.escape(key) + '">\u2713</button></td>'
+            + "</tr>"
+        )
+    head = ('<thead><tr><th class="k">' + html.escape(first) + "</th>"
+            '<th class="pr">Problème</th><th class="ac">Action</th>'
+            '<th class="rs">Responsable</th><th class="du">Échéance</th>'
+            '<th class="av">Avancement</th><th class="ef">Efficacité</th>'
+            '<th class="sv"></th></tr></thead>')
+    return ("".join(forms)
+            + '<div class="dtptblwrap"><table class="dtptbl">' + head
+            + "<tbody>" + "".join(body) + "</tbody></table></div>"
+            + '<p class="dtpscroll">Glissez le tableau vers la droite pour voir toutes les colonnes.</p>')
 
 
 def _dt_plan_html(model: Dict[str, Any], msg: str = "", tab: str = "") -> str:
-    """بلوك Plan d'action: تبويبين (Machines / Applicateurs) + الحفظ سطر بسطر."""
+    """بلوك Plan d'action: جوج جداول تحت بعضهم (Machines / Applicateurs)، 5 سطور فـ كل
+    جدول - اللي عندهم أكبر مجموع دقايق توقف - والحفظ سطر بسطر."""
     plan = model.get("plan") or {}
-    machines = list(plan.get("machines") or [])
-    apps = list(plan.get("apps") or [])
+    machines = list(plan.get("machines") or [])[:DT_PLAN_TOP]
+    apps = list(plan.get("apps") or [])[:DT_PLAN_TOP]
     if not machines and not apps:
         return ""
     doc, source, _err = plan_action_read()
@@ -6382,22 +6391,24 @@ def _dt_plan_html(model: Dict[str, Any], msg: str = "", tab: str = "") -> str:
                  + ") · écriture dans Drive indisponible")
     else:
         where = "Rien d'enregistré pour l'instant"
-    note = where + " · chaque ligne s'enregistre seule"
+    note = where + " · modifiez une ligne puis ✓ pour l'enregistrer"
     if events:
         note += (" · applicateur renseigné sur " + str(app_events) + " des " + str(events) + " arrêts")
+    if any(str(row.get("cause_code") or "") in prio for row in machines + apps):
+        note += " · liseré turquoise = cause prioritaire"
+    blocks = []
+    if machines:
+        blocks.append('<h3 class="dtph">Machines<i>les ' + str(len(machines))
+                      + " plus arrêtées</i></h3>"
+                      + _dt_plan_table(machines, "m", doc, prio, "Machine"))
+    if apps:
+        blocks.append('<h3 class="dtph">Applicateurs<i>les ' + str(len(apps))
+                      + " plus arrêtés</i></h3>"
+                      + _dt_plan_table(apps, "a", doc, prio, "Applicateur"))
     return (
         flash
         + '<div class="dtpl">'
-        + '<input class="dtplr" type="radio" name="dtpl" id="dtpl-m"'
-        + (' checked' if tab != "a" else "") + ">"
-        + '<input class="dtplr" type="radio" name="dtpl" id="dtpl-a"'
-        + (' checked' if tab == "a" else "") + ">"
-        + '<div class="dtpltabs">'
-        + '<label for="dtpl-m">Machines<b>' + str(len(machines)) + "</b></label>"
-        + '<label for="dtpl-a">Applicateurs<b>' + str(len(apps)) + "</b></label>"
-        + "</div>"
-        + '<div class="dtplpane pm">' + _dt_plan_table(machines, "m", doc, prio, "Machine") + "</div>"
-        + '<div class="dtplpane pa">' + _dt_plan_table(apps, "a", doc, prio, "Applicateur") + "</div>"
+        + "".join(blocks)
         + '<p class="dtpnote">' + note + "</p>"
         + '<a class="dtplink" href="/downtime/plan" target="_blank" rel="noopener">Imprimer / PDF</a>'
         + "</div>"
@@ -6587,7 +6598,7 @@ def downtime_page(sess: Dict[str, Any], msg: str = "", tab: str = "") -> bytes:
         + _dt_sec("Tendance mensuelle", "cible " + _dt_pct(target, 0) + " en pointillés")
         + _dt_monthly_html(model)
         + '<div id="plan"></div>'
-        + _dt_sec("Plan d'action", "chaque ligne s'enregistre seule")
+        + _dt_sec("Plan d'action", "5 par tableau · ✓ pour enregistrer")
         + _dt_plan_html(model, msg, tab)
         + '<p class="note">Down time · feuilles data et Sheet2 du fichier Drive'
         + " · plan d'action dans " + html.escape(DT_PLAN_FILE)
