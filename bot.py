@@ -20,6 +20,9 @@
 # v48: نفس النقطة ولكن كتجرب حتى سرد الكتالوج وتنزيل ملف، باش نتحققو بلا ما نجربو فـ التيليفون.
 # v49: قسم Prévention للمدير فقط (ويب + تلغرام): قراءة planning préventif من Excel فـ Drive
 #      (xlsx بالمعيار وحدو)، الأصفر = plan préventif والأخضر = Arrêts (fériés)، مع تواريخ كل أسبوع.
+# v57: صفحة الكاتالوج بالتصويرة ديال الـ PDF (الدياجرام) ماشي النص: /pg/ كيرجع PNG
+#      والريفيرونس عليه مربع، زووم وتنقّل، وزر «النص» للعرض القديم. نتائج الريفيرونس
+#      غير اللي فيهم التطابق الكامل، بحد 12، والنسخ المكررة كتتجمع.
 # v50: Prévention ولّى قسم بحال باقي الأقسام: كيتعطى من صفحة Équipe (خانة Prévention)،
 #      والمدير كيشوفو دائما. اللي عندو القسم كيشوف آلات جميع التقنيين. تلغرام بقى للمدير وحدو.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
@@ -72,7 +75,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 import zlib
 from array import array
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -8206,9 +8209,11 @@ def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = N
         payload["ref_like"] = True
         payload["ref"] = ref_key
         payload["ref_match"] = bool(exact)
-        payload["results"] = _dedupe_copies(exact)
-        if near:
-            payload["near"] = _dedupe_copies(near)
+        # v57: ريفيرونس = غير الصفحات اللي فيهم التطابق الكامل، والنسخ المكررة كتتجمع،
+        # وبحد 12. اللي كيبان غير بالتشابه كيتحيّد (كيبقى غير إلا ما كانش حتى تطابق).
+        payload["results"] = _dedupe_ref(exact)[:MAX_REF_RESULTS]
+        if not exact and near:
+            payload["near"] = _dedupe_copies(near)[:6]
         if not exact:
             ref_miss_note(q)
     else:
@@ -8559,8 +8564,12 @@ def page_text_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]
     head = ("<header><h1>" + (esc(title) or "Document") + "</h1><p>"
             + ((esc(path) + " · ") if path else "") + "page " + str(page) + "</p></header>")
 
+    img_url = "/p/%s/%d" % (fid, page)
+    if term:
+        img_url += "?q=" + quote(term, safe="")
     bar = ['<div class="bar">',
            '<a class="btn" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
+           '<a class="btn ghost" href="' + esc(img_url) + '" rel="nofollow">الصورة</a>',
            '<button class="btn ghost" type="button" onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">‹ Retour</button>']
     if term and hit_no:
         bar.append('<span class="sp"></span>')
@@ -8599,6 +8608,608 @@ def page_text_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]
         "<script>" + _PAGE_JS + "</script></body></html>"
     )
     return page_html_str.encode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# v57: صفحة الكاتالوج بالتصويرة (الدياجرام) ماشي النص
+#   /pg/<file_id>/<page>?q=<term>&sel=<n>&dpi=<dpi>&plain=1  ->  PNG
+#   /p/<file_id>/<page>?q=<term>                            ->  صفحة العرض بالتصويرة
+#   /p/<file_id>/<page>?q=<term>&view=text                  ->  العرض القديم (نص)
+# PyMuPDF كيتحمّل بشكل متأخر (lazy): إلا ما كانش مثبت، الموقع كيكمل بالنص.
+# ---------------------------------------------------------------------------
+PDF_MEM_BYTES = 40 * 1024 * 1024        # كاش الذاكرة للـ PDF
+IMG_MEM_BYTES = 24 * 1024 * 1024        # كاش الذاكرة للتصاور المولّدة
+PDF_DISK_BYTES = 192 * 1024 * 1024      # كاش القرص (كيبقى بين التشغيلات)
+PDF_DISK_TTL = 12 * 3600                # 12 ساعة
+PDF_DPI = 150
+PDF_DPI_MIN = 72
+PDF_DPI_MAX = 300
+MAX_REF_RESULTS = 12                    # أقصى عدد نتائج لريفيرونس
+PDF_CACHE_DIR = Path(_env("PDF_CACHE_DIR") or (BASE_DIR / "pdf_cache"))
+
+_FITZ_STATE: Dict[str, Any] = {"tried": False, "mod": None, "err": ""}
+_FITZ_LOCK = threading.Lock()
+
+_PDF_CACHE_LOCK = threading.Lock()
+_PDF_MEM: "OrderedDict[str, bytes]" = OrderedDict()
+_PDF_MEM_SIZE = [0]
+_IMG_MEM: "OrderedDict[str, bytes]" = OrderedDict()
+_IMG_MEM_SIZE = [0]
+
+
+def _fitz_mod() -> Any:
+    """PyMuPDF إلا كان مثبت، None إلا ما كانش (التطبيق كيكمل بلا تصاور)."""
+    with _FITZ_LOCK:
+        if _FITZ_STATE["tried"]:
+            return _FITZ_STATE["mod"]
+        _FITZ_STATE["tried"] = True
+        mod: Any = None
+        try:
+            import fitz as mod  # type: ignore[no-redef]
+        except Exception:  # noqa: BLE001 - الاسم الجديد ديال PyMuPDF 1.24.3+
+            try:
+                import pymupdf as mod  # type: ignore[no-redef]
+            except Exception as exc:  # noqa: BLE001
+                _FITZ_STATE["err"] = "%s: %s" % (type(exc).__name__, str(exc)[:140])
+                log.warning(
+                    "PyMuPDF غير مثبت (%s) - صفحة الكاتالوج غادي تبقى نصية.", _FITZ_STATE["err"]
+                )
+                mod = None
+        _FITZ_STATE["mod"] = mod
+        if mod is not None:
+            log.info("PyMuPDF جاهز: %s", str(getattr(mod, "__doc__", ""))[:60])
+        return mod
+
+
+def _lru_get(store: "OrderedDict[str, bytes]", size: List[int], key: str) -> Optional[bytes]:
+    with _PDF_CACHE_LOCK:
+        data = store.get(key)
+        if data is not None:
+            store.move_to_end(key)
+        return data
+
+
+def _lru_put(store: "OrderedDict[str, bytes]", size: List[int], key: str,
+             data: bytes, cap: int) -> None:
+    with _PDF_CACHE_LOCK:
+        old = store.pop(key, None)
+        if old is not None:
+            size[0] -= len(old)
+        store[key] = data
+        size[0] += len(data)
+        while size[0] > cap and store:
+            _k, _v = store.popitem(last=False)
+            size[0] -= len(_v)
+
+
+def _pdf_disk_path(fid: str) -> Path:
+    return PDF_CACHE_DIR / (re.sub(r"[^A-Za-z0-9_-]", "", str(fid)) + ".pdf")
+
+
+def _pdf_disk_read(fid: str) -> Optional[bytes]:
+    try:
+        path = _pdf_disk_path(fid)
+        if not path.is_file():
+            return None
+        if time.time() - path.stat().st_mtime > PDF_DISK_TTL:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+            return None
+        return path.read_bytes()
+    except OSError:
+        return None
+
+
+def _pdf_disk_write(fid: str, data: bytes) -> None:
+    """كتابة ذرية + حذف الأقدم إلا فات الحد (الكاش ما كيعمّرش القرص)."""
+    try:
+        PDF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        path = _pdf_disk_path(fid)
+        tmp = path.with_suffix(".pdf.tmp")
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+        files = sorted(PDF_CACHE_DIR.glob("*.pdf"), key=lambda q: q.stat().st_mtime)
+        total = sum(f.stat().st_size for f in files)
+        for f in files:
+            if total <= PDF_DISK_BYTES:
+                break
+            total -= f.stat().st_size
+            try:
+                f.unlink()
+            except OSError:
+                pass
+    except OSError as exc:
+        log.debug("كاش القرص ديال PDF ما كتبش (%s)", exc)
+
+
+def _pdf_fetch(fid: str) -> Tuple[Optional[bytes], str]:
+    """تنزيل الـ PDF من Drive: حساب الخدمة أولا، ومن بعد الرابط العمومي."""
+    if _sa_on():
+        data, err = _sa_fetch(fid, "pdf", MAX_FILE_BYTES)
+        if data is not None:
+            return data, ""
+        log.warning("Drive SA: تعذر تحميل الـ PDF %s (%s) - سأستعمل التنزيل العمومي", fid, err)
+    try:
+        resp = requests.get(
+            "https://drive.usercontent.google.com/download",
+            params={"id": fid, "export": "download", "confirm": "t"},
+            headers={"User-Agent": DRIVE_UA},
+            stream=True,
+            timeout=(15, 180),
+        )
+        resp.raise_for_status()
+        buf = bytearray()
+        for chunk in resp.iter_content(256 * 1024):
+            if not chunk:
+                continue
+            buf.extend(chunk)
+            if len(buf) > MAX_FILE_BYTES:
+                return None, "too_big"
+        if not buf:
+            return None, "empty"
+        return bytes(buf), ""
+    except Exception as exc:  # noqa: BLE001 - الشبكة لا تُسقط الموقع
+        return None, "%s: %s" % (type(exc).__name__, str(exc)[:100])
+
+
+def pdf_bytes(fid: str) -> Tuple[Optional[bytes], str]:
+    """بايتات الـ PDF: ذاكرة -> قرص -> Drive. (None، السبب) إلا فشل."""
+    fid = str(fid or "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
+        return None, "bad_id"
+    data = _lru_get(_PDF_MEM, _PDF_MEM_SIZE, fid)
+    if data is not None:
+        return data, ""
+    data = _pdf_disk_read(fid)
+    if data is not None:
+        _lru_put(_PDF_MEM, _PDF_MEM_SIZE, fid, data, PDF_MEM_BYTES)
+        return data, ""
+    data, err = _pdf_fetch(fid)
+    if data is None:
+        return None, err or "fetch_failed"
+    _lru_put(_PDF_MEM, _PDF_MEM_SIZE, fid, data, PDF_MEM_BYTES)
+    _pdf_disk_write(fid, data)
+    return data, ""
+
+
+def _pdf_doc(fid: str) -> Tuple[Any, Any, str]:
+    """(fitz، مستند مفتوح، سبب الفشل). المستند كيتفتح لكل طلب: PyMuPDF ماشي thread-safe."""
+    fitz = _fitz_mod()
+    if fitz is None:
+        return None, None, "no_fitz"
+    data, err = pdf_bytes(fid)
+    if data is None:
+        return None, None, err or "no_pdf"
+    try:
+        doc = fitz.open(stream=data, filetype="pdf")
+    except Exception as exc:  # noqa: BLE001
+        return None, None, "open: %s" % str(exc)[:90]
+    return fitz, doc, ""
+
+
+def _rects_merge(rects: List[Tuple[float, float, float, float]],
+                 pad: float = 1.5) -> List[Tuple[float, float, float, float]]:
+    """توحيد المربعات المتقاطعة (الريفيرونس اللي تقطّع على جوج كلمات)."""
+    out: List[Tuple[float, float, float, float]] = []
+    for r in rects:
+        x0, y0, x1, y1 = r[0] - pad, r[1] - pad, r[2] + pad, r[3] + pad
+        merged = False
+        for i, o in enumerate(out):
+            if x0 <= o[2] and x1 >= o[0] and y0 <= o[3] and y1 >= o[1]:
+                out[i] = (min(o[0], x0), min(o[1], y0), max(o[2], x1), max(o[3], y1))
+                merged = True
+                break
+        if not merged:
+            out.append((x0, y0, x1, y1))
+    return out
+
+
+def _pdf_ref_rects(page: Any, term: str, cap: int = 40) -> Tuple[List[Tuple[float, float, float, float]], str]:
+    """مواضع الـ term فـ الصفحة (إحداثيات PDF). (rects، المصدر).
+
+    exact   = search_for لقاه كيما هو
+    compact = لقاه مضغوط (بلا نقط/شرطات/مسافات، حتى إلا كان متقطّع على جوج كلمات)
+    parts   = غير أجزاء الريفيرونس
+    none    = ما كاينش نص (PDF مسكانّي؟)
+    """
+    term = " ".join(str(term or "").split())
+    if not term:
+        return [], "none"
+    try:
+        rects = [(r.x0, r.y0, r.x1, r.y1) for r in page.search_for(term)]
+    except Exception:  # noqa: BLE001
+        rects = []
+    if rects:
+        return _rects_merge(rects)[:cap], "exact"
+    key = _ref_key(term) or _COMPACT_RE.sub("", srch_norm(term))
+    if key and len(key) >= 4:
+        found: List[Tuple[float, float, float, float]] = []
+        try:
+            words = page.get_text("words")
+        except Exception:  # noqa: BLE001
+            words = []
+        lines: Dict[Tuple[Any, Any], List[Any]] = {}
+        for w in words:
+            if len(w) < 8:
+                continue
+            lines.setdefault((w[5], w[6]), []).append(w)
+        for ws in lines.values():
+            ws.sort(key=lambda w: w[7])
+            spans: List[Tuple[int, int, Any]] = []
+            pieces: List[str] = []
+            pos_c = 0
+            for w in ws:
+                comp = _COMPACT_RE.sub("", srch_norm(str(w[4])))
+                if not comp:
+                    continue
+                spans.append((pos_c, pos_c + len(comp), w))
+                pieces.append(comp)
+                pos_c += len(comp)
+            line_text = "".join(pieces)
+            at = line_text.find(key)
+            while at >= 0:
+                end = at + len(key)
+                sel = [w for (s, e, w) in spans if e > at and s < end]
+                if sel:
+                    found.append((min(w[0] for w in sel), min(w[1] for w in sel),
+                                  max(w[2] for w in sel), max(w[3] for w in sel)))
+                at = line_text.find(key, end)
+                if len(found) >= cap:
+                    break
+            if len(found) >= cap:
+                break
+        if found:
+            return _rects_merge(found)[:cap], "compact"
+    parts = [t for t in _TERM_TOK.findall(srch_norm(term)) if len(t) >= 4][:6]
+    found = []
+    for part in parts:
+        try:
+            found.extend((r.x0, r.y0, r.x1, r.y1) for r in page.search_for(part))
+        except Exception:  # noqa: BLE001
+            continue
+        if len(found) >= cap:
+            break
+    if found:
+        return _rects_merge(found)[:cap], "parts"
+    return [], "none"
+
+
+def pdf_page_png(fid: str, page_no: int, term: str = "", sel: int = 0,
+                 dpi: int = PDF_DPI, boxes: bool = True) -> Tuple[Optional[bytes], str]:
+    """PNG ديال صفحة الـ PDF كيما هي، وفوقها المربعات (المختار بالبرتقالي)."""
+    key = "img|%s|%d|%d|%d|%s|%s" % (fid, page_no, dpi, 1 if boxes else 0, sel, term)
+    data = _lru_get(_IMG_MEM, _IMG_MEM_SIZE, key)
+    if data is not None:
+        return data, ""
+    fitz, doc, err = _pdf_doc(fid)
+    if doc is None:
+        return None, err
+    try:
+        if page_no < 1 or page_no > doc.page_count:
+            return None, "page_out_of_range"
+        page = doc[page_no - 1]
+        if boxes and term:
+            rects, _src = _pdf_ref_rects(page, term)
+            total = len(rects)
+            for i, r in enumerate(rects):
+                cur = (i == (sel % total)) if total else False
+                try:
+                    page.draw_rect(
+                        fitz.Rect(r[0], r[1], r[2], r[3]),
+                        color=(0.90, 0.35, 0.02) if cur else (0.78, 0.60, 0.05),
+                        fill=(1.0, 0.66, 0.10) if cur else (1.0, 0.92, 0.25),
+                        fill_opacity=0.34 if cur else 0.24,
+                        width=1.8 if cur else 0.9,
+                    )
+                except Exception:  # noqa: BLE001
+                    continue
+        pix = page.get_pixmap(dpi=dpi)
+        png = pix.tobytes("png")
+        _lru_put(_IMG_MEM, _IMG_MEM_SIZE, key, png, IMG_MEM_BYTES)
+        return png, ""
+    except Exception as exc:  # noqa: BLE001 - الصفحة ما كتسقطش الموقع
+        log.warning("تعذر رسم صفحة %s من %s: %s", page_no, fid, exc)
+        return None, "render: %s" % str(exc)[:90]
+    finally:
+        try:
+            doc.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def pdf_page_view(fid: str, page_no: int, term: str = "") -> Dict[str, Any]:
+    """بيانات صفحة العرض: مقاس الصفحة، المربعات بنسب مئوية، ومصدر التطابق."""
+    out: Dict[str, Any] = {"ok": False, "w": 0.0, "h": 0.0, "rects": [], "source": "none",
+                           "pages": 0, "err": ""}
+    fitz, doc, err = _pdf_doc(fid)
+    if doc is None:
+        out["err"] = err
+        return out
+    try:
+        out["pages"] = int(doc.page_count)
+        if page_no < 1 or page_no > doc.page_count:
+            out["err"] = "page_out_of_range"
+            return out
+        page = doc[page_no - 1]
+        w = float(page.rect.width) or 1.0
+        h = float(page.rect.height) or 1.0
+        rects, src = _pdf_ref_rects(page, term) if term else ([], "none")
+        out.update({
+            "ok": True, "w": w, "h": h, "source": src,
+            "rects": [[max(0.0, r[0] / w), max(0.0, r[1] / h),
+                       min(1.0, r[2] / w), min(1.0, r[3] / h)] for r in rects],
+        })
+        return out
+    finally:
+        try:
+            doc.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def _page_fp(fid: str, page: Any) -> str:
+    """بصمة نص الصفحة: باش نفس الكاتالوج المرفوع عدة مرات يتجمع فـ نتيجة وحدة."""
+    info = page_hit(fid, page)
+    text = " ".join(str((info or {}).get("text") or "").split())
+    if len(text) < 40:
+        return ""
+    comp = _COMPACT_RE.sub("", srch_norm(text))[:6000]
+    return hashlib.sha1(comp.encode("utf-8", "ignore")).hexdigest()
+
+
+def _dedupe_ref(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """نتائج الريفيرونس: نفس الصفحة ونفس نصها = نسخة من نفس الكاتالوج."""
+    out: List[Dict[str, Any]] = []
+    seen: Dict[Tuple[Any, ...], Dict[str, Any]] = {}
+    for it in items:
+        page = it.get("page")
+        fp = _page_fp(str(it.get("id") or ""), page)
+        key: Tuple[Any, ...] = (page, fp) if fp else (_title_key(it.get("title")), page)
+        first = seen.get(key)
+        if first is None:
+            it["copies"] = 1
+            seen[key] = it
+            out.append(it)
+        else:
+            first["copies"] = int(first.get("copies") or 1) + 1
+    return out
+
+
+_IMG_CSS = """
+:root{--bg:#e9edf2;--fg:#0f172a;--line:#e2e8f0;--brand:#0b1220;--accent:#c2410c}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;padding:0}
+body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+ line-height:1.4;-webkit-text-size-adjust:100%}
+header{flex:0 0 auto;background:var(--brand);color:#fff;
+ padding:calc(9px + env(safe-area-inset-top)) 12px 9px}
+header h1{margin:0;font-size:14px;font-weight:700;line-height:1.3;overflow-wrap:anywhere}
+header p{margin:2px 0 0;font-size:11px;color:#9fb3c8;overflow-wrap:anywhere}
+.bar{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+ background:#fff;border-bottom:1px solid var(--line);padding:7px 10px;z-index:5}
+.bar .sp{flex:1 1 auto}
+.btn{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 11px;border-radius:9px;
+ background:var(--brand);color:#fff;font-size:12px;font-weight:700;text-decoration:none;border:0;
+ font-family:inherit;white-space:nowrap}
+.btn.ghost{background:#f1f5f9;color:#0f172a;border:1px solid var(--line)}
+.btn.mini{height:30px;padding:0 9px;font-size:11.5px}
+.nav{width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:#fff;
+ color:#0f172a;font-size:17px;font-weight:800;line-height:1;cursor:pointer;padding:0;font-family:inherit}
+.nav:active{background:#eef4f8}
+.nav[disabled]{opacity:.35}
+.occ{font-size:12px;font-weight:800;color:var(--accent);background:#ffedd5;border-radius:999px;
+ padding:4px 10px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.zgrp{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;white-space:nowrap}
+.zlab{font-size:12px;font-weight:800;color:#334155;min-width:44px;text-align:center;
+ font-variant-numeric:tabular-nums}
+.term{font-size:11px;font-weight:800;color:#6d28d9;background:#7c3aed1a;border-radius:999px;
+ padding:4px 9px;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stage{flex:1 1 auto;position:relative;overflow:auto;-webkit-overflow-scrolling:touch;
+ padding:8px;text-align:center;background:#dfe4ea}
+#paper{position:relative;display:inline-block;width:100%;margin:0 auto;line-height:0;
+ vertical-align:top;touch-action:pan-x pan-y}
+#paper img{width:100%;height:auto;display:block;background:#fff;border-radius:3px;
+ box-shadow:0 2px 16px #0f172a26}
+.box{position:absolute;border:2px solid #b45309;background:#fde04759;border-radius:2px;
+ pointer-events:none;box-shadow:0 0 0 1px #fff8}
+.box.cur{border-color:#ea580c;background:#fb923c8c;box-shadow:0 0 0 3px #ea580c55}
+.note{flex:0 0 auto;margin:0;padding:9px 12px;font-size:12.5px;line-height:1.55;
+ overflow-wrap:anywhere;text-align:start;border-left:0;border-right:0}
+.note.warn{background:#fffbeb;color:#92400e;border-top:1px solid #fde68a;border-bottom:1px solid #fde68a}
+.note.info{background:#eff6ff;color:#1e40af;border-top:1px solid #bfdbfe;border-bottom:1px solid #bfdbfe}
+.note b{font-weight:800}
+.load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+ font-size:13px;color:#475569;background:#dfe4ea}
+@media (prefers-color-scheme:dark){
+ body{background:#0d1420;color:#e8eef6}
+ header{background:#0b1220}
+ .bar{background:#141d2b;border-color:#243246}
+ .btn.ghost{background:#1b2637;color:#e8eef6;border-color:#243246}
+ .nav{background:#1b2637;color:#e8eef6;border-color:#243246}
+ .zlab{color:#cbd5e1}
+ #stage{background:#0a1018}
+ .note.warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
+ .note.info{background:#0f2438;color:#93c5fd;border-color:#1e3a5f}
+ .occ{background:#7c2d12;color:#fed7aa}
+ .load{background:#0a1018;color:#94a3b8}
+}
+"""
+
+_IMG_JS = """
+(function(){
+  var RECTS = __RECTS__, SEL = __SEL__, Z0 = __ZOOM__;
+  var paper = document.getElementById("paper");
+  var stage = document.getElementById("stage");
+  var img = document.getElementById("img");
+  var occ = document.getElementById("occ");
+  var zlab = document.getElementById("zlab");
+  var zin = document.getElementById("zin");
+  var zout = document.getElementById("zout");
+  var STEPS = [100,130,170,220,280,360,450,560];
+  var boxes = [], idx = 0, zoom = Z0 || 100;
+  for (var i = 0; i < RECTS.length; i++){
+    var r = RECTS[i], d = document.createElement("div");
+    d.className = "box";
+    d.style.left = (r[0] * 100) + "%";
+    d.style.top = (r[1] * 100) + "%";
+    d.style.width = ((r[2] - r[0]) * 100) + "%";
+    d.style.height = ((r[3] - r[1]) * 100) + "%";
+    paper.appendChild(d);
+    boxes.push(d);
+  }
+  if (boxes.length){ idx = ((SEL % boxes.length) + boxes.length) % boxes.length; }
+  function paint(){
+    for (var i = 0; i < boxes.length; i++){
+      boxes[i].className = (i === idx ? "box cur" : "box");
+    }
+    if (occ){ occ.textContent = boxes.length ? ((idx + 1) + "/" + boxes.length) : "0/0"; }
+  }
+  function center(where){
+    if (!boxes.length) { return; }
+    var b = boxes[idx];
+    var x = paper.offsetLeft + b.offsetLeft + b.offsetWidth / 2;
+    var y = paper.offsetTop + b.offsetTop + b.offsetHeight / 2;
+    var left = Math.max(0, x - stage.clientWidth / 2);
+    var top = Math.max(0, y - stage.clientHeight / 2);
+    try { stage.scrollTo({left: left, top: top, behavior: where === "smooth" ? "smooth" : "auto"}); }
+    catch (e) { stage.scrollLeft = left; stage.scrollTop = top; }
+  }
+  function setZoom(z, keep){
+    zoom = Math.max(60, Math.min(560, Math.round(z)));
+    paper.style.width = zoom + "%";
+    if (zlab){ zlab.textContent = zoom + "%"; }
+    if (zin){ zin.disabled = zoom >= 560; }
+    if (zout){ zout.disabled = zoom <= 60; }
+    if (keep){ center("auto"); }
+  }
+  window.__hitGo = function(d){
+    if (!boxes.length) { return; }
+    idx = ((idx + d) % boxes.length + boxes.length) % boxes.length;
+    paint(); center("smooth");
+  };
+  window.__zoom = function(d){
+    var next = zoom;
+    for (var i = 0; i < STEPS.length; i++){
+      if (d > 0 && STEPS[i] > zoom + 4){ next = STEPS[i]; break; }
+    }
+    if (d < 0){
+      next = 60;
+      for (var j = STEPS.length - 1; j >= 0; j--){
+        if (STEPS[j] < zoom - 4){ next = STEPS[j]; break; }
+      }
+    }
+    setZoom(next, true);
+  };
+  window.__fit = function(){ setZoom(100, true); };
+  if (img){
+    img.addEventListener("error", function(){
+      if (document.getElementById("imgerr")) { return; }
+      var n = document.createElement("div");
+      n.id = "imgerr";
+      n.className = "note warn";
+      n.textContent = "\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u062a\u0635\u0648\u064a\u0631\u0629 \u0627\u0644\u0635\u0641\u062d\u0629. \u0627\u0633\u062a\u0639\u0645\u0644 \u0632\u0631 PDF \u2197";
+      var host = document.getElementById("stage");
+      if (host && host.parentNode){ host.parentNode.insertBefore(n, host); }
+    });
+  }
+  if (img && !img.complete){
+    img.addEventListener("load", function(){ setZoom(zoom, false); center("auto"); });
+  } else {
+    setZoom(zoom, false); center("auto");
+  }
+  paint();
+  if (boxes.length){ setTimeout(function(){ center("auto"); }, 80); }
+})();
+"""
+
+
+def page_image_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]],
+                    sel: int = 0, zoom: int = 100) -> bytes:
+    """صفحة العرض: تصويرة الـ PDF، الريفيرونس عليه مربعات، زووم وتنقّل."""
+    name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
+    meta = (info or {}).get("file") or {}
+    title = str(meta.get("t") or "")
+    path = str(meta.get("p") or "")
+    view = pdf_page_view(fid, page, term)
+    if not view.get("ok"):
+        return page_text_page(fid, page, term, info)
+    pdf = _file_url(fid, title or "document", page)
+    query: List[str] = []
+    if term:
+        query.append("q=" + quote(term, safe=""))
+    query.append("view=text")
+    text_url = "/p/%s/%d?%s" % (fid, page, "&".join(query))
+    img_src = "/pg/%s/%d?dpi=%d&plain=1" % (fid, page, PDF_DPI)
+    if term:
+        img_src += "&q=" + quote(term, safe="")
+    rects = view.get("rects") or []
+    src = str(view.get("source") or "none")
+    sel = max(0, min(int(sel or 0), max(0, len(rects) - 1)))
+    zoom = max(60, min(560, int(zoom or 100)))
+
+    head = ("<header><h1>" + (esc(title) or "Document") + "</h1><p>"
+            + ((esc(path) + " · ") if path else "") + "page " + str(page)
+            + " / " + str(view.get("pages") or "") + "</p></header>")
+
+    bar = ['<div class="bar">',
+           '<a class="btn" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
+           '<a class="btn ghost mini" href="' + esc(text_url) + '" rel="nofollow">النص</a>',
+           '<button class="btn ghost mini" type="button" '
+           'onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">‹ Retour</button>']
+    if term:
+        bar.append('<span class="term" dir="auto">' + esc(term) + '</span>')
+    bar.append('<span class="sp"></span>')
+    if rects:
+        if len(rects) > 1:
+            bar.append('<button class="nav" type="button" onclick="__hitGo(-1)" aria-label="précédent">‹</button>')
+        bar.append('<span class="occ" id="occ">1/' + str(len(rects)) + '</span>')
+        if len(rects) > 1:
+            bar.append('<button class="nav" type="button" onclick="__hitGo(1)" aria-label="suivant">›</button>')
+    bar.append('<span class="zgrp">')
+    bar.append('<button class="nav" type="button" onclick="__zoom(-1)" aria-label="zoom out">−</button>')
+    bar.append('<span class="zlab" id="zlab">' + str(zoom) + '%</span>')
+    bar.append('<button class="nav" type="button" onclick="__zoom(1)" aria-label="zoom in">+</button>')
+    bar.append('</span></div>')
+
+    notes: List[str] = []
+    if term and src == "none":
+        notes.append('<div class="note warn"><span dir="rtl"><b>الريفيرونس « ' + esc(term)
+                     + ' » ماشي فـ نص هاد الصفحة (PDF مسكانّي؟).</b></span><br>'
+                     '<span dir="ltr">Référence introuvable dans le texte de cette page '
+                     '(PDF scanné ?) : le diagramme reste affiché.</span></div>')
+    elif term and src == "parts":
+        notes.append('<div class="note info"><span dir="rtl">الريفيرونس كاملة ما تلقاتش: هادو المواضع '
+                     'ديال الأجزاء اللي لقيت (' + str(len(rects)) + ')</span><br>'
+                     '<span dir="ltr">Référence trouvée en partie seulement.</span></div>')
+    elif term and len(rects) > 1:
+        notes.append('<div class="note info"><span dir="rtl">' + str(len(rects))
+                     + ' تكرارات · استعمل ‹ › للتنقّل بين البلايص</span><br>'
+                     + '<span dir="ltr">' + str(len(rects))
+                     + ' occurrences · utilisez ‹ › pour passer d\'un endroit à l\'autre</span></div>')
+
+    js = (_IMG_JS
+          .replace("__RECTS__", json.dumps([[round(float(v), 5) for v in r] for r in rects]))
+          .replace("__SEL__", str(sel))
+          .replace("__ZOOM__", str(zoom)))
+
+    body = (
+        "<!DOCTYPE html><html lang=\"fr\" dir=\"ltr\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, "
+        "maximum-scale=5, user-scalable=yes, viewport-fit=cover\">"
+        "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
+        "<title>" + (esc(title) or "Document") + " · page " + str(page) + " · " + name + "</title>"
+        "<style>" + _IMG_CSS + "</style></head><body>"
+        + head + "".join(bar)
+        + "".join(notes)
+        + '<div id="stage">'
+        + '<div id="paper"><img id="img" src="' + esc(img_src)
+        + '" alt="page ' + str(page) + '" decoding="async"></div></div>"'
+        + "<script>" + js + "</script></body></html>"
+    )
+    return body.encode("utf-8")
 
 
 class CatalogHandler(BaseHTTPRequestHandler):
@@ -8772,6 +9383,16 @@ class CatalogHandler(BaseHTTPRequestHandler):
         fid = unquote(parts[0]).strip()
         raw_page = unquote(parts[1]).strip() if len(parts) > 1 else ""
         term = " ".join((query.get("q") or [""])[0].split())[:120]
+        # v57: العرض الافتراضي تصويرة (الدياجرام)، و view=text كيرجع للنص القديم
+        want_text = (query.get("view") or [""])[0].strip().lower() in ("text", "txt", "1")
+        try:
+            sel = int((query.get("i") or ["0"])[0])
+        except ValueError:
+            sel = 0
+        try:
+            zoom = int((query.get("z") or ["100"])[0])
+        except ValueError:
+            zoom = 100
         if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid) or not raw_page.isdigit():
             self._send(b"bad page", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
             return
@@ -8793,8 +9414,61 @@ class CatalogHandler(BaseHTTPRequestHandler):
             self._send(b"not found", "text/plain; charset=utf-8", send_body, cache="no-store", status=404)
             return
         info = page_hit(fid, page)
-        self._send(page_text_page(fid, page, term, info), "text/html; charset=utf-8",
-                   send_body, cache="no-store")
+        if want_text:
+            body = page_text_page(fid, page, term, info)
+        else:
+            body = page_image_page(fid, page, term, info, sel, zoom)
+        self._send(body, "text/html; charset=utf-8", send_body, cache="no-store")
+
+    def _send_pdf_png(self, path: str, query: Dict[str, List[str]], send_body: bool,
+                      sess: Optional[Dict[str, Any]], admin: bool,
+                      hidden: Optional[set]) -> None:
+        """v57: /pg/<file_id>/<page>?q=<term>&sel=<n>&dpi=<dpi>&plain=1 - PNG ديال الصفحة.
+
+        نفس صلاحيات /p/: الملف المخفي ممنوع (المدير كيشوفو)، وقسم الملف كيتحقق بنفس
+        _section_ok. المربعات كتترسم فوق الصفحة إلا كان q؛ plain=1 كيرجع الصفحة خالية
+        (هي اللي كتستعملها صفحة العرض، والمربعات كتزاد فوقها فـ HTML باش التنقّل يبقى فوري).
+        """
+        rest = path[len("/pg/"):]
+        parts = rest.split("/", 1)
+        fid = unquote(parts[0]).strip()
+        raw_page = unquote(parts[1]).strip() if len(parts) > 1 else ""
+        term = " ".join((query.get("q") or [""])[0].split())[:120]
+        plain = (query.get("plain") or [""])[0].strip().lower() in ("1", "true", "yes", "on")
+        try:
+            sel = int((query.get("sel") or ["0"])[0])
+        except ValueError:
+            sel = 0
+        try:
+            dpi = int((query.get("dpi") or [str(PDF_DPI)])[0])
+        except ValueError:
+            dpi = PDF_DPI
+        dpi = max(PDF_DPI_MIN, min(PDF_DPI_MAX, dpi))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid) or not raw_page.isdigit():
+            self._send(b"bad page", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
+            return
+        page = max(1, int(raw_page))
+        if hidden and fid in hidden:
+            self._send(b"forbidden", "text/plain; charset=utf-8", send_body, cache="no-store", status=403)
+            return
+        allowed = sess_allowed(sess)
+        if allowed is not None:
+            section = file_section(fid)
+            if section is None:
+                log.warning("صلاحيات: قسم الملف %s ما معروفش - سمحت (fail open).", fid)
+            elif not _section_ok(section, allowed):
+                self._send(b"forbidden", "text/plain; charset=utf-8", send_body, cache="no-store", status=403)
+                return
+        if _sa_on() and not _in_catalogue(fid):
+            self._send(b"not found", "text/plain; charset=utf-8", send_body, cache="no-store", status=404)
+            return
+        png, err = pdf_page_png(fid, page, "" if plain else term, sel, dpi, boxes=not plain)
+        if png is None:
+            log.warning("تعذر PNG ديال %s صفحة %s: %s", fid, page, err)
+            self._send(b"unavailable", "text/plain; charset=utf-8", send_body,
+                       cache="no-store", status=502)
+            return
+        self._send(png, "image/png", send_body, cache="private, max-age=900")
 
     # ---- v37: الدخول والخروج والجلسة -----------------------------------
     def do_POST(self) -> None:  # noqa: N802
@@ -9155,8 +9829,11 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(sess, path), "text/html; charset=utf-8", send_body, cache="no-cache")
+            elif path.startswith("/pg/"):
+                # v57: تصويرة صفحة الـ PDF (الدياجرام) مع مربعات الريفيرونس
+                self._send_pdf_png(path, query, send_body, sess, admin, None if admin else hidden)
             elif path.startswith("/p/"):
-                # v56: نص الصفحة مع الريفيرونس مضوّي (فين كاين بالضبط)
+                # v57: صفحة العرض بالتصويرة (view=text = النص القديم)
                 self._send_page_text(path, query, send_body, sess, admin, None if admin else hidden)
             elif path.startswith("/f/"):
                 self._send_drive_file(path, send_body, sess, None if admin else hidden)
