@@ -2340,12 +2340,26 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .sres{display:flex;flex-direction:column;gap:9px}
 .srow{display:block;background:var(--card);border:1px solid var(--line);border-radius:13px;padding:12px 13px;text-decoration:none;color:var(--ink)}
 .srow:active{background:#eef4f8}
-.srowhead{display:flex;align-items:center;gap:8px}
+.srowhead{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .srowhead b{flex:1 1 auto;font-size:14px;font-weight:700;line-height:1.35;word-break:break-word}
 .pgchip{flex:0 0 auto;font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 9px;background:#0e749022;color:#0e7490;white-space:nowrap}
 .spath{font-size:11.5px;color:var(--muted);margin-top:4px;word-break:break-word}
 .ssnip{font-size:13px;line-height:1.6;margin-top:7px;color:#334155;word-break:break-word}
 .ssnip mark{background:#fde68a;color:#111827;border-radius:3px;padding:0 2px}
+/* v56: نتيجة البحث كتحل صفحة النص (/p/) والريفيرونس مضوّي */
+.srowmain{display:block;text-decoration:none;color:var(--ink)}
+.srowtitle{flex:1 1 auto;font-size:14px;font-weight:700;line-height:1.35;word-break:break-word;color:var(--ink);text-decoration:none}
+.occchip{flex:0 0 auto;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 7px;background:#7c3aed22;color:#6d28d9;white-space:nowrap}
+.pdfchip{flex:0 0 auto;font-size:10.5px;font-weight:800;border-radius:999px;padding:3px 9px;background:#0f172a;color:#fff;text-decoration:none;white-space:nowrap}
+.cpchip{flex:0 0 auto;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 7px;background:#0f766e1a;color:#0f766e;white-space:nowrap}
+.refok{background:#f0fdf4;border:1px solid #86efac;border-radius:13px;padding:11px 13px;margin-bottom:10px;font-size:13px;font-weight:700;line-height:1.6;color:#166534}
+.refok span{display:block}
+.refok .fr{font-weight:600;font-size:12px;color:#15803d;margin-top:2px}
+.nearhead{margin:18px 0 8px;padding-top:12px;border-top:1px dashed var(--line);font-size:12.5px;font-weight:800;color:var(--muted);line-height:1.55}
+.nearhead span{display:block;font-weight:700;font-size:12px;margin-top:2px}
+.refbox{background:#fffbeb;border:1px solid #fde68a;border-radius:13px;padding:13px 14px;margin-bottom:10px;font-size:13.5px;line-height:1.65;color:#92400e}
+.refbox b{display:block;font-size:14.5px;margin-bottom:4px}
+@media (prefers-color-scheme:dark){.occchip{background:#7c3aed33;color:#c4b5fd}.pdfchip{background:#e8eef6;color:#0f172a}.refbox{background:#3a2a06;border-color:#5a4109;color:#fcd34d}.cpchip{background:#0f766e33;color:#5eead4}.refok{background:#052e16;border-color:#166534;color:#86efac}}
 @media (prefers-color-scheme:dark){
   .ssnip{color:#c7d3e1}
   .ssnip mark{background:#a16207;color:#fff7ed}
@@ -3078,7 +3092,7 @@ __WHO__
       }
       return '<div class="aibox"><h3>' + SPARK + ' Réponse IA</h3>'
         + (srch.auto ? '<div class="ainote" dir="ltr">Aucun fichier ne correspond à cette recherche : voici la réponse de l\'IA.<br><span dir="rtl" style="display:block">ما لقيتش فـ الملفات، هاد الجواب من الـ AI.</span></div>' : '')
-        + '<div class="ans" dir="auto">' + esc(srch.ai.answer) + '</div>'
+        + '<div class="ans" dir="auto">' + highlight(srch.ai.answer, raw) + '</div>'
         + (srcs ? '<div class="srcs">Sources :' + srcs + '</div>' : '')
         + '</div>';
     }
@@ -3091,6 +3105,28 @@ __WHO__
     return '<div class="aiwrap"><button class="aibtn" type="button" onclick="window.__askAI()">'
       + '<span style="display:flex;align-items:center;gap:8px">' + SPARK + "Demander à l'IA</span>"
       + '<span class="sp">Réponse basée sur ces résultats</span></button></div>';
+  }
+
+  function srowHtml(r, raw){
+    return '<div class="srow">'
+      + '<div class="srowhead">'
+      + '<a class="srowtitle" dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">' + esc(r.title) + '</a>'
+      + (r.hidden ? '<span class="hchip">masqu\u00e9</span>' : '')
+      + (r.copies > 1 ? '<span class="cpchip">' + esc(r.copies) + ' \u0646\u0633\u062e</span>' : '')
+      + (r.occ > 1 ? '<span class="occchip">' + esc(r.occ) + '\u00d7</span>' : '')
+      + '<span class="pgchip">\u0635\u0641\u062d\u0629 ' + esc(r.page) + '</span>'
+      + (r.pdf ? '<a class="pdfchip" href="' + esc(r.pdf) + '" target="_blank" rel="noopener noreferrer">PDF</a>' : '')
+      + '</div>'
+      + '<a class="srowmain" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">'
+      + (r.path ? '<div class="spath" dir="auto">' + esc(r.path) + '</div>' : '')
+      + '<div class="ssnip" dir="auto">' + highlight(r.snippet, raw) + '</div>'
+      + '</a></div>';
+  }
+
+  function sresHtml(list, raw){
+    var h = '<div class="sres">', i;
+    for (i = 0; i < list.length; i++){ h += srowHtml(list[i], raw); }
+    return h + '</div>';
   }
 
   function paintSearch(){
@@ -3111,21 +3147,26 @@ __WHO__
       return;
     }
     var html = '<div class="srch">' + aiPanelHtml();
-    if (!d.results.length){
-      html += '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0648\u0627\u0644\u0648 \u0641\u064a \u0646\u0635 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0639\u0644\u0649: \u00ab ' + esc(raw) + ' \u00bb</div>';
-    } else {
-      html += '<div class="sres">';
-      for (i = 0; i < d.results.length; i++){
-        r = d.results[i];
-        html += '<a class="srow" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">'
-          + '<div class="srowhead"><b dir="auto">' + esc(r.title) + '</b>'
-          + (r.hidden ? '<span class="hchip">masqué</span>' : '')
-          + '<span class="pgchip">\u0635\u0641\u062d\u0629 ' + esc(r.page) + '</span></div>' 
-          + (r.path ? '<div class="spath" dir="auto">' + esc(r.path) + '</div>' : '')
-          + '<div class="ssnip" dir="auto">' + highlight(r.snippet, raw) + '</div>'
-          + '</a>';
+    if (d.ref_like){
+      if (d.ref_match){
+        html += '<div class="refok"><span dir="rtl">\u2713 \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0643\u0627\u064a\u0646 \u0641\u064a '
+          + d.results.length + ' \u0643\u0627\u062a\u0627\u0644\u0648\u062c</span>'
+          + '<span class="fr" dir="ltr">la r\u00e9f\u00e9rence exacte est dans ' + d.results.length + ' catalogue(s)</span></div>';
+      } else {
+        html += '<div class="refbox"><b>\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0647\u0627\u062f \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0641\u064a \u0627\u0644\u0643\u0627\u062a\u0627\u0644\u0648\u062c.</b>'
+          + '\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0623\u0631\u0642\u0627\u0645\u060c \u0648\u0625\u0644\u0627 \u0631\u0627\u0647 \u0645\u0627\u0643\u0627\u064a\u0646\u0634 \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0627\u0644\u0644\u064a \u0639\u0646\u062f\u0643 \u0635\u0644\u0627\u062d\u064a\u0629 \u0639\u0644\u064a\u0647\u0627.'
+          + '<br>R\u00e9f\u00e9rence \u00ab ' + esc(raw) + ' \u00bb introuvable dans les catalogues.</div>';
       }
-      html += '</div>';
+    }
+    if (d.results.length){
+      html += sresHtml(d.results, raw);
+    } else if (!d.ref_like){
+      html += '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0648\u0627\u0644\u0648 \u0641\u064a \u0646\u0635 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0639\u0644\u0649: \u00ab ' + esc(raw) + ' \u00bb</div>';
+    }
+    if (d.near && d.near.length){
+      html += '<div class="nearhead" dir="auto">r\u00e9sultats proches \u2014 la r\u00e9f\u00e9rence exacte n\'est pas dedans'
+        + '<span dir="rtl">\u0646\u062a\u0627\u0626\u062c \u0642\u0631\u064a\u0628\u0629\u060c \u0648\u0644\u0643\u0646 \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0645\u0627\u0634\u064a \u0641\u064a\u0647\u0627</span></div>';
+      html += sresHtml(d.near, raw);
     }
     html += '</div>';
     filesEl.innerHTML = html;
@@ -3146,7 +3187,7 @@ __WHO__
         if (seq !== srch.seq) return;
         srch.data = j; srch.auto = false;
         paintSearch();
-        if (j && j.ready && j.ai && (!j.results || !j.results.length)){
+        if (j && j.ready && j.ai && !j.ref_like && (!j.results || !j.results.length)){
           srch.auto = true;
           window.__askAI();
         }
@@ -7417,6 +7458,8 @@ def drive_children(folder_id: str) -> Dict[str, Any]:
 # محرك البحث في نص الكتالوجات (مضمّن: لا حزم إضافية ولا خدمات خارجية)
 # ====================================================================
 _TOK_RE = re.compile(r"[0-9a-z\u0600-\u06ff]+")
+# v56: النسخة المضغوطة: غير الحروف والأرقام اللاتينية، بلا نقط ولا شرطات ولا مسافات
+_COMPACT_RE = re.compile(r"[^0-9a-z]+")
 _LAT = str.maketrans({
     "à":"a","â":"a","ä":"a","á":"a","ã":"a","å":"a","ā":"a","ă":"a","ą":"a",
     "é":"e","è":"e","ê":"e","ë":"e","ē":"e","ę":"e","ě":"e",
@@ -7454,6 +7497,27 @@ def srch_norm(text: str) -> str:
 
 def srch_tokens(text: str) -> List[str]:
     return _TOK_RE.findall(srch_norm(text))
+
+
+def _ref_key(query: str) -> str:
+    """واش الاستعلام كيشبه لريفيرونس؟ يعيد النسخة المضغوطة، ولا "" إلا ماشي ريفيرونس.
+
+    ريفيرونس = فيه رقم طويل (4+) وكيولي 5 حروف/أرقام ملصقين: A81003625.21507،
+    05.44190.290، TU0425B-100، 870340046. الكلمات العادية (courroie، Zeta 633) ما كتدخلش هنا.
+    """
+    raw = " ".join(str(query or "").split())
+    if not raw or len(raw) > 60:
+        return ""
+    norm = srch_norm(raw)
+    if not re.search(r"\d{4,}", norm):
+        return ""
+    comp = _COMPACT_RE.sub("", norm)
+    if len(comp) < 5 or len(comp) > 40:
+        return ""
+    if not (re.search(r"\d{5,}", comp) or re.search(r"[a-z]\d|\d[a-z]", comp)
+            or re.search(r"[.\-_/]", norm)):
+        return ""
+    return comp
 
 
 def _edit1(a: str, b: str) -> bool:
@@ -7501,14 +7565,21 @@ class CatalogSearch:
 
     def build(self) -> None:
         inv: Dict[str, array] = {}
+        # v56: نسخة مضغوطة لكل صفحة (0-9a-z فقط، بلا نقط ولا شرطات ولا مسافات)
+        # باش الريفيرونس كيتطابق كامل حتى إلا كان الـ PDF فرّقو.
+        compact: List[str] = []
         for pi, (_fi, _pn, text) in enumerate(self.pages):
-            for tok in set(_TOK_RE.findall(srch_norm(text))):
+            nt = srch_norm(text)
+            for tok in set(_TOK_RE.findall(nt)):
                 arr = inv.get(tok)
                 if arr is None:
                     inv[tok] = array("i", (pi,))
                 else:
                     arr.append(pi)
+            compact.append(_COMPACT_RE.sub("", nt))
         self.inv = inv
+        self.compact = compact
+        self._ref_cache: Dict[str, Dict[int, int]] = {}
         self.by2 = {}
         for tok in inv:
             key = tok[:2]
@@ -7555,6 +7626,11 @@ class CatalogSearch:
         terms = terms[:8]
         scores: Counter = Counter()
         hits: Dict[int, set] = defaultdict(set)
+        # v56: مطابقة الريفيرونس الكامل (النسخة المضغوطة) قبل البحث العادي
+        ref_pages = self._ref_pages(query)
+        if ref_pages:
+            for pi, cnt in ref_pages.items():
+                hits[pi].update(range(len(terms)))
         for ti, term in enumerate(terms):
             for w, wt in self._variants(term):
                 pl = self.inv.get(w)
@@ -7566,6 +7642,8 @@ class CatalogSearch:
                 for pi in pl:
                     scores[pi] += weight
                     hits[pi].add(ti)
+        for pi, cnt in ref_pages.items():
+            scores[pi] += 500.0 + 30.0 * min(cnt, 8)
         if not scores:
             return []
         strong = [t for t in terms if self._idf(t) > 1.2] or terms
@@ -7580,6 +7658,8 @@ class CatalogSearch:
             title = srch_norm(self.files[fi]["t"])
             page = srch_norm(self.pages[pi][2])
             bonus = 2.5 * len(hits[pi])
+            if pi in ref_pages:
+                bonus += 500.0 + 30.0 * min(ref_pages[pi], 8)   # الريفيرونس فوق كلشي
             exact = sum(1 for t in strong if t in page)
             bonus += 3.0 * exact
             if any(t in title for t in terms):
@@ -7596,16 +7676,43 @@ class CatalogSearch:
             fi, pn, _txt = self.pages[pi]
             tkey = srch_norm(self.files[fi]["t"])[:28]
             dkey = self.files[fi].get("p") or ""
-            if tkey in seen_title or per_file[fi] >= 2 or per_dir[dkey] >= 2:
-                continue
+            # v56: صفحات الريفيرونس كدخلو كاملة (كل صفحة فيها الريفيرونس)
+            if pi not in ref_pages:
+                if tkey in seen_title or per_file[fi] >= 2 or per_dir[dkey] >= 2:
+                    continue
             seen_title.add(tkey)
             per_file[fi] += 1
             per_dir[dkey] += 1
-            out.append({"file": self.files[fi], "page": pn, "score": round(sc, 3),
-                        "snippet": self.snippet(pi, terms, snippet_width)})
+            item = {"file": self.files[fi], "page": pn, "score": round(sc, 3),
+                    "snippet": self.snippet(pi, terms, snippet_width)}
+            if pi in ref_pages:
+                item["ref"] = True
+            out.append(item)
             if len(out) >= limit:
                 break
         return out
+
+    def _ref_pages(self, query: str) -> Dict[int, int]:
+        """صفحات فيها الريفيرونس كامل (مضغوط) -> عدد التكرارات. {} إلا ما كانش ريفيرونس."""
+        key = _ref_key(query)
+        if not key:
+            return {}
+        cache = getattr(self, "_ref_cache", None)
+        if cache is None:
+            cache = self._ref_cache = {}
+        if key in cache:
+            return cache[key]
+        found: Dict[int, int] = {}
+        compact = getattr(self, "compact", None)
+        if compact is None:
+            return {}
+        for pi, page in enumerate(compact):
+            if key in page:
+                found[pi] = page.count(key)
+        if len(cache) >= 40:
+            cache.clear()
+        cache[key] = found
+        return found
 
     def snippet(self, pi: int, terms: List[str], width: int = 190) -> str:
         raw = " ".join(str(self.pages[pi][2]).split())
@@ -7759,6 +7866,286 @@ def _search_allowed(index: Any, query: str, limit: int, allowed: Optional[List[s
     return hits
 
 
+# ---------------------------------------------------------------------------
+# v56: «فين الريفيرونس بالضبط» - نص الصفحة، مواضع الريفيرونس، والمقاطع
+# ---------------------------------------------------------------------------
+_TERM_TOK = re.compile(r"[0-9a-z\u0600-\u06ff]+")
+_TERM_SEP = r"[\s\-.\u00b7\u2022_/\\,;:|'\u2019]{0,6}"
+_WORD_CH = "0-9a-z\u0600-\u06ff"
+
+
+def _norm_char(c: str) -> str:
+    """تطبيع حرف واحد بنفس قواعد srch_norm (بلا NFKC على السلسلة كاملة)."""
+    c = unicodedata.normalize("NFKC", str(c).lower())
+    if not c:
+        return ""
+    if "\u0600" <= c[0] <= "\u06ff":
+        if _AR_DROP.match(c):
+            return ""
+        return c.translate(_AR_MAP)
+    return c.translate(_LAT)
+
+
+def _norm_map(text: str) -> Tuple[str, List[int]]:
+    """(نص مطبَّع، خريطة: لكل حرف مطبَّع موضع الحرف الأصلي)."""
+    out: List[str] = []
+    pos: List[int] = []
+    for i, ch in enumerate(str(text or "")):
+        for c in unicodedata.normalize("NFKC", ch.lower()):
+            for d in _norm_char(c):
+                out.append(d)
+                pos.append(i)
+    return "".join(out), pos
+
+
+def _compact_map(text: str) -> Tuple[str, List[int]]:
+    """(نسخة مضغوطة 0-9a-z، خريطة للمواضع الأصلية)."""
+    norm, pos = _norm_map(text)
+    out: List[str] = []
+    idx: List[int] = []
+    for i, c in enumerate(norm):
+        if "0" <= c <= "9" or "a" <= c <= "z":
+            out.append(c)
+            idx.append(pos[i])
+    return "".join(out), idx
+
+
+def _term_regex(term: str) -> Optional[re.Pattern]:
+    """نمط الريفيرونس: يقبل النقط والشرطات والمسافات بين مقاطعه."""
+    toks = _TERM_TOK.findall(srch_norm(term))
+    if not toks:
+        return None
+    body = _TERM_SEP.join(re.escape(t) for t in toks)
+    return re.compile(r"(?<![" + _WORD_CH + r"])" + body + r"(?![" + _WORD_CH + r"])")
+
+
+def _find_spans(text: str, term: str, cap: int = 80) -> List[Tuple[int, int]]:
+    """مواضع الـ term فـ النص (إحداثيات النص الأصلي). لائحة خاوية = ما كاينش."""
+    if not text or not str(term or "").strip():
+        return []
+    norm, pos = _norm_map(text)
+    if not norm:
+        return []
+    spans: List[Tuple[int, int]] = []
+    rx = _term_regex(term)
+    if rx is not None:
+        for m in rx.finditer(norm):
+            if m.end() > m.start():
+                spans.append((pos[m.start()], pos[m.end() - 1] + 1))
+                if len(spans) >= cap:
+                    break
+    if not spans:
+        # الريفيرونس ممكن يكون متقطّع فـ الـ PDF (A8100 3625.21507): مطابقة مضغوطة
+        key = _ref_key(term)
+        if key:
+            comp, cpos = _compact_map(text)
+            start = 0
+            while key:
+                p = comp.find(key, start)
+                if p < 0:
+                    break
+                spans.append((cpos[p], cpos[p + len(key) - 1] + 1))
+                start = p + len(key)
+                if len(spans) >= cap:
+                    break
+    if not spans:
+        # آخر حل: كل كلمة من الـ term بوحدها (3 حروف وأكثر)
+        for tok in [t for t in _TERM_TOK.findall(srch_norm(term)) if len(t) >= 3][:6]:
+            rx1 = re.compile(r"(?<![" + _WORD_CH + r"])" + re.escape(tok) + r"(?![" + _WORD_CH + r"])")
+            for m in rx1.finditer(norm):
+                spans.append((pos[m.start()], pos[m.end() - 1] + 1))
+                if len(spans) >= cap:
+                    break
+            if len(spans) >= cap:
+                break
+    if not spans:
+        return []
+    spans.sort()
+    out: List[Tuple[int, int]] = []
+    for s, e in spans:
+        if out and s < out[-1][1]:
+            if e > out[-1][1]:
+                out[-1] = (out[-1][0], e)
+            continue
+        out.append((s, e))
+    return out
+
+
+_PAGE_MAP_LOCK = threading.Lock()
+_PAGE_MAP: Dict[str, Any] = {"key": None, "map": {}}
+
+
+def _page_map(index: Any) -> Dict[Tuple[str, int], int]:
+    """(ملف، صفحة) -> موضع الصفحة فـ الفهرس. يتبنى مرة واحدة لكل فهرس."""
+    key = id(index)
+    with _PAGE_MAP_LOCK:
+        if _PAGE_MAP.get("key") == key:
+            return _PAGE_MAP["map"]
+        table: Dict[Tuple[str, int], int] = {}
+        for pi, row in enumerate(getattr(index, "pages", ()) or ()):
+            try:
+                fi, pn = int(row[0]), int(row[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if fi < 0 or fi >= len(index.files):
+                continue
+            fid = str(index.files[fi].get("id") or "")
+            if fid:
+                table.setdefault((fid, pn), pi)
+        _PAGE_MAP["key"] = key
+        _PAGE_MAP["map"] = table
+        return table
+
+
+def page_hit(fid: str, page: Any) -> Optional[Dict[str, Any]]:
+    """صفحة من الفهرس: نصها وملفها. None إلا ما كانتش."""
+    index = search_index()
+    if index is None:
+        return None
+    try:
+        pnum = int(page)
+    except (TypeError, ValueError):
+        return None
+    pi = _page_map(index).get((str(fid or ""), pnum))
+    if pi is None:
+        return None
+    fi, pn, text = index.pages[pi]
+    return {"pi": pi, "file": index.files[fi], "page": int(pn), "text": str(text or "")}
+
+
+def _page_url(fid: str, page: Any, term: str = "") -> str:
+    """رابط صفحة النص داخل التطبيق (/p/...) والريفيرونس مضوّي إلا تعطى."""
+    try:
+        pnum = max(1, int(page or 1))
+    except (TypeError, ValueError):
+        pnum = 1
+    url = "/p/%s/%d" % (str(fid or ""), pnum)
+    t = " ".join(str(term or "").split())[:120]
+    if t:
+        url += "?q=" + quote(t, safe="")
+    return url
+
+
+def _title_key(title: Any) -> str:
+    """مفتاح تجميع النسخ: نفس اسم الكاتالوج بلا (FR) وبلا الامتداد."""
+    t = srch_norm(str(title or ""))
+    t = re.sub(r"\.(pdf|docx?|xlsx?|pptx?|ods|odt|rar|zip)$", " ", t)
+    t = re.sub(r"\((fr|en|de|ar)\)|\[(fr|en|de|ar)\]", " ", t)
+    t = re.sub(r"[^0-9a-z\u0600-\u06ff]+", " ", t)
+    return " ".join(t.split())[:90]
+
+
+def _dedupe_copies(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """نفس الكاتالوج مرفوع عدة مرات (نفس الاسم ونفس الصفحة) -> نتيجة وحدة + عدد النسخ."""
+    out: List[Dict[str, Any]] = []
+    seen: Dict[Tuple[str, Any], Dict[str, Any]] = {}
+    for it in items:
+        key = (_title_key(it.get("title")), it.get("page"))
+        first = seen.get(key)
+        if first is None:
+            it["copies"] = 1
+            seen[key] = it
+            out.append(it)
+        else:
+            first["copies"] = int(first.get("copies") or 1) + 1
+    return out
+
+
+def page_snippet(text: str, term: str, width: int = 150) -> Tuple[str, int]:
+    """مقطع من السطور اللي فيها الريفيرونس (سطر قبل/بعد) + عدد التكرارات."""
+    spans = _find_spans(text, term)
+    if not spans:
+        return "", 0
+    lines = str(text or "").split("\n")
+    starts: List[int] = []
+    cur = 0
+    for ln in lines:
+        starts.append(cur)
+        cur += len(ln) + 1
+    first = spans[0][0]
+    idx = 0
+    for i, st in enumerate(starts):
+        if st <= first:
+            idx = i
+        else:
+            break
+
+    def clean(s: str) -> str:
+        s = " ".join(str(s).split())
+        return s if len(s) <= width else s[: width - 1].rstrip() + "\u2026"
+
+    chunk: List[str] = []
+    for j in (idx - 1, idx, idx + 1):
+        if 0 <= j < len(lines):
+            piece = clean(lines[j])
+            if piece:
+                chunk.append(piece)
+    snip = " \u2026 ".join(chunk) if chunk else ""
+    return snip[:420], len(spans)
+
+
+_REF_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._/\-]{3,30}")
+
+
+def _ref_candidates(*texts: str) -> List[str]:
+    """مرشحات الإبراز: الريفيرونسات أولا، ثم الكلمات الطويلة."""
+    refs: List[str] = []
+    words: List[str] = []
+    for t in texts:
+        for raw in _REF_RE.findall(str(t or "")):
+            tok = raw.strip(".-_/")
+            if len(tok) < 4 or not any(ch.isdigit() for ch in tok):
+                continue
+            if tok not in refs:
+                refs.append(tok)
+        for w in _TERM_TOK.findall(srch_norm(t)):
+            if len(w) >= 5 and w not in words and w not in refs:
+                words.append(w)
+    return refs + words[:6]
+
+
+def _best_term(page_text: str, candidates: List[str]) -> str:
+    """أول مرشح كاين بصح فـ نص الصفحة (باش الإبراز يكون صحيح)."""
+    for cand in candidates or ():
+        if _find_spans(page_text, cand, cap=1):
+            return cand
+    return ""
+
+
+_MISS_PATH = BASE_DIR / "missing_refs.jsonl"
+_MISS_LOCK = threading.Lock()
+_MISS_STATE: Dict[str, Any] = {"last": []}
+
+
+def ref_miss_note(query: str) -> None:
+    """تسجيل ريفيرونس ما لقيناهش (للمشرف وحدو: اللوغ + ملف - ما كيبانش للمستخدمين)."""
+    q = " ".join(str(query or "").split())[:80]
+    if not q:
+        return
+    stamp = time.strftime("%Y-%m-%d %H:%M", time.localtime())
+    with _MISS_LOCK:
+        last = _MISS_STATE["last"]
+        if last and last[-1].get("q") == q and last[-1].get("t") == stamp:
+            return
+        last.append({"t": stamp, "q": q})
+        del last[:-60]
+        log.info("ريفيرونس ما لقيتوش فـ الكتالوج: %s", q)
+        try:
+            with _MISS_PATH.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"t": stamp, "q": q}, ensure_ascii=False) + "\n")
+            if _MISS_PATH.stat().st_size > 512 * 1024:
+                lines = _MISS_PATH.read_text(encoding="utf-8").splitlines()[-400:]
+                _MISS_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        except OSError:
+            pass
+
+
+def ref_miss_list(limit: int = 20) -> List[Dict[str, str]]:
+    """آخر الريفيرونسات اللي ما تلقاوش (لصفحة التشخيص ديال المدير)."""
+    with _MISS_LOCK:
+        return list(_MISS_STATE["last"][-limit:])
+
+
 def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = None,
                    hidden: Optional[set] = None, admin: bool = False) -> Dict[str, Any]:
     """نتائج البحث كنص JSON جاهز للواجهة."""
@@ -7791,19 +8178,41 @@ def search_payload(query: str, limit: int = 20, allowed: Optional[List[str]] = N
                 hits = more
                 payload["expanded"] = [[w, t] for w, t in used]
                 payload["expanded_q"] = q2
+    items: List[Dict[str, Any]] = []
     for hit in hits:
         f = hit["file"]
+        fid = str(f.get("id") or "")
+        info = page_hit(fid, hit["page"])
+        snip, occ = page_snippet((info or {}).get("text") or "", q)
         item = {
             "id": f["id"],
             "title": f["t"],
             "path": f.get("p") or "",
             "page": hit["page"],
-            "url": _file_url(f["id"], f["t"], hit["page"]),
-            "snippet": hit["snippet"],
+            "url": _page_url(fid, hit["page"], q),
+            "pdf": _file_url(f["id"], f["t"], hit["page"]),
+            "snippet": snip or hit["snippet"],
+            "occ": occ,
         }
+        if hit.get("ref"):
+            item["ref_match"] = True
         if admin and hidden and str(f.get("id") or "") in hidden:
             item["hidden"] = True
-        payload["results"].append(item)
+        items.append(item)
+    ref_key = _ref_key(q)
+    if ref_key:
+        exact = [it for it in items if it.get("ref_match")]
+        near = [it for it in items if not it.get("ref_match")]
+        payload["ref_like"] = True
+        payload["ref"] = ref_key
+        payload["ref_match"] = bool(exact)
+        payload["results"] = _dedupe_copies(exact)
+        if near:
+            payload["near"] = _dedupe_copies(near)
+        if not exact:
+            ref_miss_note(q)
+    else:
+        payload["results"] = _dedupe_copies(items)
     payload["count"] = len(payload["results"])
     return payload
 
@@ -7926,16 +8335,24 @@ def _merge_hits(primary: List[Dict[str, Any]], secondary: List[Dict[str, Any]]) 
     return out
 
 
-def _ask_results(hits: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
-    return [
-        {
+def _ask_results(hits: List[Dict[str, Any]], limit: int,
+                 terms: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """مصادر الـ IA. v56: كل مصدر كيتحل على /p/ والريفيرونس مضوّي فيه."""
+    out: List[Dict[str, Any]] = []
+    for h in hits[:limit]:
+        fid = str(h["file"]["id"])
+        term = ""
+        if terms:
+            info = page_hit(fid, h["page"])
+            if info:
+                term = _best_term(info["text"], terms)
+        out.append({
             "title": h["file"]["t"],
             "page": h["page"],
             "snippet": h["snippet"],
-            "url": _file_url(h["file"]["id"], h["file"]["t"], h["page"]),
-        }
-        for h in hits[:limit]
-    ]
+            "url": _page_url(fid, h["page"], term),
+        })
+    return out
 
 
 def ask_payload(question: str, allowed: Optional[List[str]] = None,
@@ -7986,6 +8403,7 @@ def ask_payload(question: str, allowed: Optional[List[str]] = None,
         if kw_err:
             out["detail"] = kw_err
         return out
+    src_hits = hits
     results = _ask_results(hits, SEARCH_MAX_CONTEXT)
     answer, err = _gemini_call(_gemini_prompt(q, results, keywords), 1200, 0.2)
     if not answer:
@@ -8008,10 +8426,179 @@ def ask_payload(question: str, allowed: Optional[List[str]] = None,
             if answer2 and not ASK_REFUSAL.search(answer2):
                 answer = answer2
                 results = alt
+                src_hits = kw_hits
                 out["second_pass"] = True
-    out.update({"ok": True, "answer": answer, "sources": results, "keywords": keywords,
+    terms = _ref_candidates(answer, q)
+    sources = _ask_results(src_hits, SEARCH_MAX_CONTEXT, terms) if terms else results
+    out.update({"ok": True, "answer": answer, "sources": sources, "keywords": keywords,
                 "hits": len(hits), "passes": passes})
     return out
+
+
+# ---------------------------------------------------------------------------
+# v56: صفحة نص الصفحة - «فين الريفيرونس بالضبط»
+# ---------------------------------------------------------------------------
+_PAGE_CSS = """
+:root{--bg:#f4f6f8;--card:#fff;--fg:#0f172a;--muted:#64748b;--brand:#0b1220;--line:#e2e8f0;--accent:#0e7490}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);
+ font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;
+ line-height:1.55;-webkit-text-size-adjust:100%}
+body{overflow-x:hidden}
+header{background:var(--brand);color:#fff;padding:calc(12px + env(safe-area-inset-top)) 14px 12px}
+header h1{margin:0;font-size:15px;font-weight:700;line-height:1.35;overflow-wrap:anywhere}
+header p{margin:3px 0 0;font-size:11.5px;color:#9fb3c8;overflow-wrap:anywhere}
+.bar{position:sticky;top:0;z-index:9;display:flex;align-items:center;gap:7px;flex-wrap:wrap;
+ background:#fff;border-bottom:1px solid var(--line);padding:8px 12px}
+.bar .sp{flex:1 1 auto}
+.btn{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:10px;
+ background:var(--brand);color:#fff;font-size:12.5px;font-weight:700;text-decoration:none;border:0}
+.btn.ghost{background:#f1f5f9;color:#0f172a;border:1px solid var(--line)}
+.nav{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:#fff;color:#0f172a;
+ font-size:18px;font-weight:800;line-height:1;cursor:pointer;padding:0;font-family:inherit}
+.nav:active{background:#eef4f8}
+.nav[disabled]{opacity:.35}
+.occ{font-size:12px;font-weight:800;color:var(--accent);background:#0e749022;border-radius:999px;
+ padding:4px 10px;white-space:nowrap;font-variant-numeric:tabular-nums}
+.term{font-size:11.5px;font-weight:800;color:#6d28d9;background:#7c3aed1a;border-radius:999px;
+ padding:4px 10px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+main{padding:10px 12px 60px;max-width:780px;margin:0 auto}
+.note{margin:0 0 10px;padding:10px 12px;border-radius:11px;font-size:12.5px;line-height:1.6;overflow-wrap:anywhere}
+.note.warn{background:#fffbeb;color:#92400e;border:1px solid #fde68a}
+.note.info{background:#eff6ff;color:#1e40af;border:1px solid #bfdbfe}
+.note b{font-weight:800}
+.ln{font-size:13.5px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+ padding:1px 0;unicode-bidi:plaintext;text-align:start}
+.ln.gap{height:7px}
+mark.hit{background:#fde68a;color:#111827;border-radius:3px;padding:0 2px;
+ scroll-margin-top:110px;box-shadow:0 0 0 2px #fde68a}
+mark.hit.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
+.pg{margin:18px 0 0;font-size:11px;color:var(--muted);text-align:center}
+@media (prefers-color-scheme:dark){
+ :root{--bg:#0d1420;--card:#141d2b;--fg:#e8eef6;--muted:#93a4b7;--line:#243246}
+ .bar{background:#141d2b}
+ .btn.ghost{background:#1b2637;color:#e8eef6}
+ .nav{background:#1b2637;color:#e8eef6;border-color:#243246}
+ .note.warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
+ .note.info{background:#0f2438;color:#93c5fd;border-color:#1e3a5f}
+ mark.hit{background:#a16207;color:#fff7ed;box-shadow:0 0 0 2px #a16207}
+ mark.hit.cur{background:#f59e0b;color:#1f2937}
+}
+"""
+
+_PAGE_JS = """
+(function(){
+  var marks = [].slice.call(document.querySelectorAll("mark.hit"));
+  var occEl = document.getElementById("occ");
+  var prevEl = document.getElementById("prev");
+  var nextEl = document.getElementById("next");
+  var cur = 0;
+  function paint(){
+    if(!marks.length) return;
+    for(var i=0;i<marks.length;i++){ marks[i].className = (i===cur ? "hit cur" : "hit"); }
+    if(occEl) occEl.textContent = (cur+1) + "/" + marks.length;
+    if(prevEl) prevEl.disabled = marks.length < 2;
+    if(nextEl) nextEl.disabled = marks.length < 2;
+  }
+  function go(n){
+    if(!marks.length) return;
+    cur = ((n % marks.length) + marks.length) % marks.length;
+    paint();
+    try { marks[cur].scrollIntoView({block:"center"}); } catch(e) { marks[cur].scrollIntoView(); }
+  }
+  window.__hitGo = function(d){ go(cur + d); };
+  if(marks.length){ paint(); setTimeout(function(){ go(0); }, 120); }
+})();
+"""
+
+
+def _page_lines_html(text: str, spans: List[Tuple[int, int]]) -> Tuple[str, int]:
+    """سطر بسطر، والـ spans مضوّي عليهم. يعيد (HTML، عدد الإبرازات)."""
+    lines = str(text or "").split("\n")
+    starts: List[int] = []
+    cur = 0
+    for ln in lines:
+        starts.append(cur)
+        cur += len(ln) + 1
+    out: List[str] = []
+    hit_no = 0
+    for i, ln in enumerate(lines):
+        ls = starts[i]
+        le = ls + len(ln)
+        if not ln.strip():
+            out.append('<div class="ln gap"></div>')
+            continue
+        pieces: List[str] = []
+        cursor = ls
+        for s, e in spans:
+            if e <= ls or s >= le:
+                continue
+            s2, e2 = max(s, ls), min(e, le)
+            if s2 > cursor:
+                pieces.append(esc(text[cursor:s2]))
+            hit_no += 1
+            pieces.append('<mark class="hit" id="h%d">%s</mark>' % (hit_no, esc(text[s2:e2])))
+            cursor = e2
+        if cursor < le:
+            pieces.append(esc(text[cursor:le]))
+        out.append('<div class="ln" dir="auto">' + "".join(pieces) + "</div>")
+    return "".join(out), hit_no
+
+
+def page_text_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]]) -> bytes:
+    """صفحة نص الصفحة: الريفيرونس مضوّي، تمرير أوتوماتيك، وتنقّل بين التكرارات."""
+    name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
+    meta = (info or {}).get("file") or {}
+    title = str(meta.get("t") or "")
+    path = str(meta.get("p") or "")
+    text = str((info or {}).get("text") or "")
+    pdf = _file_url(fid, title or "document", page)
+    spans = _find_spans(text, term) if term else []
+    body_html, hit_no = _page_lines_html(text, spans) if text else ("", 0)
+
+    head = ("<header><h1>" + (esc(title) or "Document") + "</h1><p>"
+            + ((esc(path) + " · ") if path else "") + "page " + str(page) + "</p></header>")
+
+    bar = ['<div class="bar">',
+           '<a class="btn" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
+           '<button class="btn ghost" type="button" onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">‹ Retour</button>']
+    if term and hit_no:
+        bar.append('<span class="sp"></span>')
+        bar.append('<button class="nav" id="prev" type="button" onclick="__hitGo(-1)" aria-label="précédent">‹</button>')
+        bar.append('<span class="occ" id="occ">1/' + str(hit_no) + '</span>')
+        bar.append('<button class="nav" id="next" type="button" onclick="__hitGo(1)" aria-label="suivant">›</button>')
+    elif term:
+        bar.append('<span class="sp"></span>')
+    if term:
+        bar.append('<span class="term" dir="auto">' + esc(term) + '</span>')
+    bar.append('</div>')
+
+    notes = []
+    if info is None:
+        notes.append('<div class="note warn"><b>هاد الصفحة ما كانتش في نص الفهرس.</b><br>'
+                     'Cette page n\'est pas dans l\'index du texte : ouvrez le PDF.</div>')
+    elif not text.strip():
+        notes.append('<div class="note warn"><b>هاد الصفحة ما فيهاش نص (PDF مصوّر/سكانّي).</b><br>'
+                     'Cette page ne contient pas de texte (PDF scanné) : ouvrez le PDF.</div>')
+    elif term and not hit_no:
+        notes.append('<div class="note warn"><b>الريفيرونس « ' + esc(term) + ' » ما لقيتوش في نص هاد الصفحة.</b><br>'
+                     'Référence introuvable dans le texte de cette page : ouvrez le PDF.</div>')
+    elif term and hit_no > 1:
+        notes.append('<div class="note info">' + str(hit_no) + ' occurrences · ' + str(hit_no)
+                     + ' تكرارات · استعمل ‹ › للتنقّل.</div>')
+
+    page_html_str = (
+        "<!DOCTYPE html><html lang=\"fr\" dir=\"ltr\"><head><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
+        "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
+        "<title>" + (esc(title) or "Document") + " · page " + str(page) + " · " + name + "</title>"
+        "<style>" + _PAGE_CSS + "</style></head><body>"
+        + head + "".join(bar)
+        + "<main>" + "".join(notes) + body_html
+        + '<p class="pg">' + name + " · page " + str(page) + "</p></main>"
+        "<script>" + _PAGE_JS + "</script></body></html>"
+    )
+    return page_html_str.encode("utf-8")
 
 
 class CatalogHandler(BaseHTTPRequestHandler):
@@ -8170,6 +8757,44 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 upstream.close()
             except Exception:  # noqa: BLE001
                 pass
+
+    def _send_page_text(self, path: str, query: Dict[str, List[str]], send_body: bool,
+                        sess: Optional[Dict[str, Any]], admin: bool,
+                        hidden: Optional[set]) -> None:
+        """v56: /p/<file_id>/<page>?q=<term> - نص الصفحة والريفيرونس مضوّي.
+
+        نفس صلاحيات البحث: الملف المخفي ممنوع (المدير كيشوفو)، وقسم الملف
+        كيتحقق منو بنفس _section_ok ديال /f/. ما كاين حتى استخراج جديد:
+        النص هو نفس اللي فـ فهرس البحث.
+        """
+        rest = path[len("/p/"):]
+        parts = rest.split("/", 1)
+        fid = unquote(parts[0]).strip()
+        raw_page = unquote(parts[1]).strip() if len(parts) > 1 else ""
+        term = " ".join((query.get("q") or [""])[0].split())[:120]
+        if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid) or not raw_page.isdigit():
+            self._send(b"bad page", "text/plain; charset=utf-8", send_body, cache="no-store", status=400)
+            return
+        page = max(1, int(raw_page))
+        if hidden and fid in hidden:
+            self._send(forbidden_page("Ce fichier est masqué."), "text/html; charset=utf-8",
+                       send_body, cache="no-store", status=403)
+            return
+        allowed = sess_allowed(sess)
+        if allowed is not None:
+            section = file_section(fid)
+            if section is None:
+                log.warning("صلاحيات: قسم الملف %s ما معروفش - سمحت (fail open).", fid)
+            elif not _section_ok(section, allowed):
+                self._send(forbidden_page("Cette section ne vous est pas ouverte."),
+                           "text/html; charset=utf-8", send_body, cache="no-store", status=403)
+                return
+        if _sa_on() and not _in_catalogue(fid):
+            self._send(b"not found", "text/plain; charset=utf-8", send_body, cache="no-store", status=404)
+            return
+        info = page_hit(fid, page)
+        self._send(page_text_page(fid, page, term, info), "text/html; charset=utf-8",
+                   send_body, cache="no-store")
 
     # ---- v37: الدخول والخروج والجلسة -----------------------------------
     def do_POST(self) -> None:  # noqa: N802
@@ -8530,6 +9155,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
             if path in ("/", "/index.html", "/catalog", "/catalog/"):
                 self._send(page_html(sess, path), "text/html; charset=utf-8", send_body, cache="no-cache")
+            elif path.startswith("/p/"):
+                # v56: نص الصفحة مع الريفيرونس مضوّي (فين كاين بالضبط)
+                self._send_page_text(path, query, send_body, sess, admin, None if admin else hidden)
             elif path.startswith("/f/"):
                 self._send_drive_file(path, send_body, sess, None if admin else hidden)
             elif path == "/.well-known/assetlinks.json":
