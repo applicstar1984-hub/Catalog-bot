@@ -9741,11 +9741,11 @@ header p{margin:2px 0 0;font-size:11px;color:#9fb3c8;overflow-wrap:anywhere}
 .term{font-size:11px;font-weight:800;color:#6d28d9;background:#7c3aed1a;border-radius:999px;
  padding:4px 9px;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #stage{flex:1 1 auto;position:relative;overflow:auto;-webkit-overflow-scrolling:touch;
- padding:8px;text-align:center;background:#dfe4ea;overscroll-behavior:contain}
+ padding:8px;text-align:center;background:#dfe4ea;overscroll-behavior:contain;touch-action:none}
 #paper{position:relative;display:inline-block;width:100%;margin:0 auto;line-height:0;
- vertical-align:top;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;
+ vertical-align:top;touch-action:none;-webkit-user-select:none;user-select:none;
  -webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-#paper img{width:100%;height:auto;display:block;background:#fff;border-radius:3px;
+#paper img{width:100%;height:auto;display:block;background:#fff;border-radius:3px;touch-action:none;
  box-shadow:0 2px 16px #0f172a26;forced-color-adjust:none;-webkit-user-drag:none}
 .box{position:absolute;border:2px solid #b45309;background:#fde04759;border-radius:2px;
  pointer-events:none;box-shadow:0 0 0 1px #fff8}
@@ -9867,6 +9867,16 @@ _IMG_JS = """
     return Math.sqrt(dx * dx + dy * dy) || 1;
   }
   try { stage.style.touchAction = "none"; } catch (e) {}
+  // v60: منع الـ WebView من أكل حركة جوج صباع قبل ما توصل للـ JS
+  try {
+    ["gesturestart","gesturechange","gestureend"].forEach(function(n){
+      document.addEventListener(n, function(e){ e.preventDefault(); }, {passive:false});
+    });
+  } catch (e) {}
+  try {
+    var _pv = document.querySelector('meta[name="viewport"]');
+    if (_pv){ _pv.setAttribute("content", "width=device-width, initial-scale=1, minimum-scale=0.4, maximum-scale=6, user-scalable=yes, viewport-fit=cover"); }
+  } catch (e) {}
   stage.addEventListener("touchstart", function(e){
     var t = e.touches;
     if (t.length >= 2){
