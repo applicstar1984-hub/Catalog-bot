@@ -23,6 +23,10 @@
 # v57: صفحة الكاتالوج بالتصويرة ديال الـ PDF (الدياجرام) ماشي النص: /pg/ كيرجع PNG
 #      والريفيرونس عليه مربع، زووم وتنقّل، وزر «النص» للعرض القديم. نتائج الريفيرونس
 #      غير اللي فيهم التطابق الكامل، بحد 12، والنسخ المكررة كتتجمع.
+# v58: البحث بالتصويرة: زر 📷 فـ خانة البحث، وPOST /api/photo كيقرا التصويرة بـ Gemini
+#      (الأرقام/المراجع + نوع القطعة)، والمراجع كيدوزو فـ نفس محرك البحث ديال الريفيرونس.
+#      إلا ما كان حتى ريفيرونس: المستعمل كيختار الماكينة وكيبان ليه غير قطع داك النوع
+#      اللي كاينة فـ الكاتالوج. التصويرة فـ الذاكرة غير: ما كتكتبش فـ القرص.
 # v50: Prévention ولّى قسم بحال باقي الأقسام: كيتعطى من صفحة Équipe (خانة Prévention)،
 #      والمدير كيشوفو دائما. اللي عندو القسم كيشوف آلات جميع التقنيين. تلغرام بقى للمدير وحدو.
 # v34: بحث في نص جميع كتالوجات Drive (فهرس search_index.json.gz بجانب هذا الملف)
@@ -2198,6 +2202,47 @@ header{
   background:transparent; color:#9fb3c8; font-size:20px; line-height:1; display:none; cursor:pointer;
 }
 #clear.on{display:block}
+/* v58: زر التصويرة فـ خانة البحث */
+#camBtn{position:absolute;right:6px;top:6px;width:34px;height:34px;border:0;border-radius:9px;
+  background:transparent;color:#9fb3c8;display:grid;place-items:center;cursor:pointer;padding:0}
+#camBtn svg{position:static;left:auto;top:auto;transform:none;width:20px;height:20px;color:currentColor}
+#camBtn:active{background:#ffffff1a}
+#camBtn[hidden]{display:none}
+#searchWrap.cam #q{padding:0 76px 0 40px}
+#searchWrap.cam #clear{right:44px}
+#searchWrap.rtl #camBtn{right:auto;left:6px}
+#searchWrap.rtl.cam #q{padding:0 40px 0 76px}
+#searchWrap.rtl.cam #clear{right:auto;left:44px}
+.phbox{display:flex;direction:ltr;gap:10px;align-items:flex-start;background:var(--card);
+  border:1px solid var(--line);border-radius:14px;padding:11px 12px;margin-bottom:12px;position:relative}
+.phthumb{width:64px;height:64px;flex:0 0 64px;object-fit:contain;border-radius:10px;background:#fff;
+  border:1px solid var(--line)}
+.phno{display:grid;place-items:center;font-size:24px;background:#eef2f6}
+.phcol{flex:1 1 auto;min-width:0;padding-right:22px}
+.phtext{font-size:13px;line-height:1.5;color:var(--muted);word-break:break-word;text-align:start}
+.phchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.phref{font-size:11.5px;font-weight:800;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.phref.ok{background:#22c55e22;color:#15803d}
+.phref.no{background:#f59e0b22;color:#b45309}
+.phref.ty{background:#0ea5e922;color:#0369a1}
+.phst b{font-size:13.5px;display:block}
+.phst .fr,.pherr .fr{font-size:12px;color:var(--muted);display:block;margin-top:2px}
+.pherr b{font-size:13.5px;color:#b45309;display:block;line-height:1.5}
+.pherr .chipbtn{margin-top:9px}
+.phx{position:absolute;top:4px;right:4px;width:28px;height:28px;border:0;border-radius:8px;
+  background:transparent;color:#94a3b8;font-size:18px;line-height:1;cursor:pointer;padding:0}
+.phpick{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 14px;margin-bottom:12px}
+.phpick>b{font-size:14px;display:block;line-height:1.5}
+.phpick .fr{font-size:12px;color:var(--muted);display:block;margin-top:3px}
+.phgo{display:flex;direction:ltr;gap:7px;margin-top:10px}
+.phgo input{flex:1 1 auto;min-width:0;height:38px;border-radius:10px;border:1px solid var(--line);
+  background:var(--bg);color:var(--ink);padding:0 11px;font-size:15px;font-family:inherit;
+  text-align:start}
+.phmachines{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;max-height:216px;overflow:auto}
+.phm{display:inline-flex;align-items:center;gap:6px}
+.phm .n{font-size:10.5px;font-weight:800;color:#0369a1;background:#0ea5e922;border-radius:999px;padding:1px 6px}
+@media (prefers-color-scheme:dark){.phno{background:#1b2637}.phref.ok{background:#052e16;color:#86efac}
+ .phref.no{background:#3a2a06;color:#fcd34d}.phref.ty{background:#0f2438;color:#93c5fd}.pherr b{color:#fbbf24}}
 main{padding:14px 14px 40px; max-width:820px; margin:0 auto}
 h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); margin:6px 2px 10px; font-weight:700}
 .grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:22px}
@@ -2408,6 +2453,10 @@ __WHO__
   <div class="search" id="searchWrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Rechercher…" aria-label="Rechercher">
+    <button id="camBtn" type="button" hidden aria-label="Rechercher avec une photo" title="بحث بالتصويرة">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3l1.4-2h7.2L17 8.5h3a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.2"/></svg>
+    </button>
+    <input id="camFile" type="file" accept="image/*" capture="environment" hidden aria-hidden="true" tabindex="-1">
     <button id="clear" type="button" aria-label="Effacer">×</button>
   </div>
 </header>
@@ -2435,7 +2484,9 @@ __WHO__
       foldersEl = document.getElementById("folders"),
       filesEl = document.getElementById("files"),
       filesTitle = document.getElementById("filesTitle"),
-      searchWrap = document.getElementById("searchWrap");
+      searchWrap = document.getElementById("searchWrap"),
+      camEl = document.getElementById("camBtn"),
+      camFileEl = document.getElementById("camFile");
 
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
@@ -2966,6 +3017,7 @@ __WHO__
     qEl.setAttribute("dir", "rtl");
     qEl.style.textAlign = "right";
     searchWrap.classList.add("rtl");
+    photoClear();
     foldersEl.hidden = true; foldersEl.innerHTML = "";
     filesTitle.hidden = true;
     srch = {q: "", data: null, seq: srch.seq + 1, ai: null, aiBusy: false, aiErr: ""};
@@ -2981,6 +3033,7 @@ __WHO__
     qEl.removeAttribute("dir");
     qEl.style.textAlign = "";
     searchWrap.classList.remove("rtl");
+    photoClear();
     srch = {q: "", data: null, seq: srch.seq + 1, ai: null, aiBusy: false, aiErr: ""};
     filesTitle.hidden = true;
     foldersEl.hidden = false;
@@ -2993,6 +3046,200 @@ __WHO__
     renderSearch();
     try { qEl.focus(); } catch (e) {}
   };
+
+  /* ---- v58: البحث بالتصويرة (📷) ---- */
+  var PHOTO_MAX = 8 * 1024 * 1024, PHOTO_TIMEOUT_MS = 75000;
+  var ph = {busy: false, data: null, err: "", file: null, url: "", machine: "", name: ""};
+
+  function syncCam(){
+    var on = !!(can("search") && SEARCH_READY);
+    if (camEl) camEl.hidden = !on;
+    if (searchWrap) searchWrap.classList.toggle("cam", on);
+  }
+
+  function photoClear(){
+    if (ph.url){ try { URL.revokeObjectURL(ph.url); } catch (e) {} }
+    ph = {busy: false, data: null, err: "", file: null, url: "", machine: "", name: ""};
+  }
+
+  function photoMsg(code){
+    var M = {
+      no_key: ["البحث بالتصويرة ما مفعّلش: مفتاح Gemini ناقص فـ السيرفر.", "Recherche photo non configurée (clé Gemini absente)."],
+      timeout: ["الـ IA ما جاوباتش فـ الوقت. عاود المحاولة.", "L'IA n'a pas répondu à temps. Réessayez."],
+      gemini_failed: ["ما قدرتش نقرا التصويرة. عاود، وخلي الكتابة واضحة.", "Impossible de lire la photo. Réessayez."],
+      bad_image: ["هاد الملف ماشي تصويرة (JPEG ولا PNG).", "Ce fichier n'est pas une image (JPEG ou PNG)."],
+      bad_type: ["هاد الملف ماشي تصويرة (JPEG ولا PNG).", "Ce fichier n'est pas une image (JPEG ou PNG)."],
+      too_big: ["التصويرة كبيرة بزاف: أقصى 8 ميغا.", "Photo trop lourde : 8 Mo maximum."],
+      empty: ["التصويرة خاوية. عاود.", "Photo vide. Réessayez."],
+      forbidden: ["ما عندكش صلاحية البحث.", "Recherche non autorisée pour votre compte."],
+      index_missing: ["فهرس البحث ما كاينش فـ السيرفر دابا.", "L'index de recherche n'est pas disponible sur le serveur."],
+      no_refs: ["ما لقيت حتى رقم مقروء فـ التصويرة. قرّب الكاميرا من اللاصقة وعاود.", "Aucune référence lisible sur la photo. Rapprochez-vous de l'étiquette."],
+      machine_unknown: ["ما لقيتش هاد الماكينة فـ الكاتالوج. اختار واحدة من اللائحة.", "Machine introuvable dans le catalogue. Choisissez dans la liste."],
+      no_parts: ["هاد النوع ما لقيتوش فـ صفحات هاد الماكينة.", "Ce type n'apparaît pas dans les pages de cette machine."],
+      network: ["تعذر الاتصال. تحقق من الشبكة وعاود.", "Connexion impossible. Vérifiez le réseau."]
+    };
+    return M[code] || ["ما قدرتش نكمل. عاود.", "Une erreur est survenue. Réessayez."];
+  }
+
+  function photoBoxHtml(){
+    var h = '<div class="phbox">';
+    h += ph.url ? '<img class="phthumb" src="' + esc(ph.url) + '" alt="photo">'
+                : '<div class="phthumb phno">\ud83d\udcf7</div>';
+    h += '<div class="phcol">';
+    if (ph.busy){
+      h += '<div class="phst"><span class="spin"></span><b dir="rtl">كنقرا التصويرة\u2026</b>'
+         + '<span class="fr" dir="ltr">Lecture de la photo\u2026</span></div>';
+    } else if (ph.err){
+      var e = photoMsg(ph.err);
+      h += '<div class="pherr"><b dir="rtl">' + esc(e[0]) + '</b>'
+         + '<span class="fr" dir="ltr">' + esc(e[1]) + '</span>'
+         + '<button class="chipbtn" type="button" onclick="__photoRetry()">\u0639\u0627\u0648\u062f \ud83d\udcf7</button></div>';
+    } else if (ph.data){
+      var d = ph.data, i, chips = "";
+      if (d.text) h += '<div class="phtext" dir="auto">' + esc(d.text) + '</div>';
+      for (i = 0; i < (d.found || []).length; i++){
+        chips += '<span class="phref ok">\u2713 ' + esc(d.found[i]) + '</span>';
+      }
+      for (i = 0; i < (d.missing || []).length; i++){
+        chips += '<span class="phref no">' + esc(d.missing[i]) + '</span>';
+      }
+      if (d.type_label && d.type_label[0]){
+        chips += '<span class="phref ty">' + esc(d.type_label[0]) + ' \u00b7 ' + esc(d.type_label[1]) + '</span>';
+      }
+      if (chips) h += '<div class="phchips">' + chips + '</div>';
+    }
+    h += '</div><button class="phx" type="button" onclick="__photoClose()" aria-label="Fermer">\u00d7</button></div>';
+    return h;
+  }
+
+  function photoPickHtml(d){
+    var lab = (d.type_label && d.type_label[0]) || d.type || "";
+    var h = '<div class="phpick"><b dir="rtl">\u0627\u062e\u062a\u0627\u0631 \u0627\u0644\u0645\u0627\u0643\u064a\u0646\u0629 '
+      + '\u0628\u0627\u0634 \u0646\u0648\u0631\u064a\u0643 \u0642\u0637\u0639 ' + esc(lab) + ' \u0641\u064a\u0647\u0627</b>'
+      + '<span class="fr" dir="ltr">Choisissez la machine : les pi\u00e8ces de ce type dans le catalogue</span>'
+      + '<div class="phgo"><input id="pmach" type="text" inputmode="search" autocomplete="off" '
+      + 'placeholder="Nom de la machine\u2026" aria-label="Machine">'
+      + '<button class="chipbtn" type="button" onclick="__photoMachineGo()">\u0628\u064a\u0651\u0646</button></div>';
+    if (d.machines && d.machines.length){
+      h += '<div class="phmachines">';
+      for (var i = 0; i < d.machines.length; i++){
+        h += '<button class="chipbtn phm" type="button" data-pm="' + esc(d.machines[i].name) + '">'
+          + esc(d.machines[i].name) + '<span class="n">' + esc(d.machines[i].files) + '</span></button>';
+      }
+      h += '</div>';
+    }
+    return h + '</div>';
+  }
+
+  function paintPhoto(){
+    var d = ph.data;
+    var html = '<div class="srch">' + photoBoxHtml();
+    if (d && !ph.busy && !ph.err){
+      var lab = (d.type_label && d.type_label[0]) || d.type || "";
+      if (d.mode === "ref" && d.results && d.results.length){
+        html += '<div class="refok"><span dir="rtl">\u2713 \u0644\u0642\u064a\u062a \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0641\u064a '
+          + d.count + ' \u0635\u0641\u062d\u0629</span>'
+          + '<span class="fr" dir="ltr">r\u00e9f\u00e9rence trouv\u00e9e dans ' + d.count + ' page(s)</span></div>';
+        html += sresHtml(d.results, (d.found && d.found[0]) || "");
+      } else if (d.mode === "type" && d.results && d.results.length){
+        html += '<div class="refok"><span dir="rtl">' + esc(lab) + ' \u0641\u064a ' + esc(d.machine)
+          + ' \u2014 ' + d.count + ' \u0635\u0641\u062d\u0629</span>'
+          + '<span class="fr" dir="ltr">' + d.count + ' page(s) \u00b7 ' + esc(d.machine) + '</span></div>';
+        html += sresHtml(d.results, (d.type_label && d.type_label[1]) || "");
+      } else if (d.mode === "pick"){
+        html += photoPickHtml(d);
+      }
+      if (d.mode === "ref" && d.missing && d.missing.length){
+        html += '<div class="nearhead" dir="auto">non trouv\u00e9 dans le catalogue'
+          + '<span dir="rtl">\u0645\u0627 \u0644\u0642\u064a\u062a\u0648\u0634: ' + esc(d.missing.join(' \u00b7 ')) + '</span></div>';
+      }
+    }
+    html += '</div>';
+    filesEl.innerHTML = html;
+    subEl.textContent = ph.busy ? "\u2026" : (d && d.count ? d.count + " \u0646\u062a\u064a\u062c\u0629" : "");
+  }
+
+  function photoUpload(file){
+    if (!file) return;
+    if (!/^image\//i.test(file.type || "")){ photoClear(); ph.err = "bad_type"; paintSearch(); return; }
+    if (file.size > PHOTO_MAX){ photoClear(); ph.err = "too_big"; paintSearch(); return; }
+    var url = "";
+    try { url = URL.createObjectURL(file); } catch (e) { url = ""; }
+    photoClear();
+    ph.busy = true; ph.file = file; ph.url = url; ph.name = file.name || "";
+    paintSearch();
+    photoPost();
+  }
+
+  function photoPost(){
+    if (!ph.file) return;
+    var qs = ph.machine ? ("?machine=" + encodeURIComponent(ph.machine)) : "";
+    ph.busy = true; ph.err = ""; ph.data = null;
+    paintSearch();
+    var opts = {method: "POST", body: ph.file, cache: "no-store",
+                headers: {"Content-Type": ph.file.type || "image/jpeg"}};
+    var ctl = null, timer = null, stopped = false;
+    try {
+      ctl = new AbortController();
+      opts.signal = ctl.signal;
+      timer = setTimeout(function(){ stopped = true; try { ctl.abort(); } catch (e) {} }, PHOTO_TIMEOUT_MS);
+    } catch (e) { ctl = null; timer = null; }
+    function done(){ if (timer){ clearTimeout(timer); timer = null; } }
+    fetch("/api/photo" + qs, opts)
+      .then(function(r){
+        done();
+        return r.json().then(function(j){ return {s: r.status, j: j}; },
+                             function(){ return {s: r.status, j: null}; });
+      })
+      .then(function(res){
+        var j = res.j || {};
+        if (res.s === 401 || res.s === 403){ ph.busy = false; ph.err = "forbidden"; paintSearch(); return; }
+        if (res.s === 413 || j.error === "too_big"){ ph.busy = false; ph.err = "too_big"; paintSearch(); return; }
+        ph.busy = false;
+        if (!j.ok){ ph.err = j.error || "network"; paintSearch(); return; }
+        ph.err = ""; ph.data = j; paintSearch();
+      })
+      .catch(function(){
+        done();
+        ph.busy = false; ph.err = stopped ? "timeout" : "network"; paintSearch();
+      });
+  }
+
+  window.__photoPick = function(){ try { camFileEl.click(); } catch (e) {} };
+  window.__photoClose = function(){ photoClear(); paintSearch(); };
+  window.__photoRetry = function(){
+    var again = ph.err === "no_refs" || ph.err === "bad_image" || ph.err === "bad_type" || ph.err === "too_big";
+    if (!again && ph.file){ photoPost(); return; }
+    window.__photoPick();
+  };
+  window.__photoMachine = function(name){
+    name = String(name == null ? "" : name).trim();
+    if (!name || !ph.file) return;
+    ph.machine = name;
+    photoPost();
+  };
+  window.__photoMachineGo = function(){
+    var el = document.getElementById("pmach");
+    window.__photoMachine(el ? el.value : "");
+  };
+
+  try {
+    // الديسكتوب: بلا capture (اختيار ملف عادي)، والموبايل: كاميرا خلفية
+    if (camFileEl && window.matchMedia && !window.matchMedia("(pointer:coarse)").matches){
+      camFileEl.removeAttribute("capture");
+    }
+  } catch (e) {}
+  if (camEl){ camEl.addEventListener("click", function(){ window.__photoPick(); }); }
+  if (camFileEl){
+    camFileEl.addEventListener("change", function(){
+      var f = camFileEl.files && camFileEl.files[0];
+      try { camFileEl.value = ""; } catch (e) {}
+      if (!f) return;
+      if (mode !== "search") openSearch();
+      photoUpload(f);
+    });
+  }
+  syncCam();
 
   function stillOn(q){ return (qEl.value || "").trim() === q; }
 
@@ -3137,6 +3384,7 @@ __WHO__
     titleEl.textContent = "Recherche IA dans les catalogues";
     titleEl.hidden = false;
     crumbEl.hidden = true;
+    if (ph.busy || ph.err || ph.data){ paintPhoto(); return; }
     if (!raw){ filesEl.innerHTML = searchHintHtml(); subEl.textContent = ""; return; }
     if (!srch.data || srch.data.q !== raw){
       filesEl.innerHTML = '<div class="load">\u062c\u0627\u0631\u064a \u0627\u0644\u0628\u062d\u062b\u2026</div>';
@@ -3228,7 +3476,15 @@ __WHO__
       });
   }
 
+  filesEl.addEventListener("keydown", function(ev){
+    if (ev.key === "Enter" && ev.target && ev.target.id === "pmach"){
+      ev.preventDefault();
+      window.__photoMachineGo();
+    }
+  });
   filesEl.addEventListener("click", function(ev){
+    var pm = ev.target.closest("[data-pm]");
+    if (pm){ window.__photoMachine(pm.getAttribute("data-pm") || ""); return; }
     var hb = ev.target.closest("[data-hide]");
     if (!hb) return;
     ev.preventDefault();
@@ -3290,6 +3546,7 @@ __WHO__
 
   var t = null;
   qEl.addEventListener("input", function(){
+    if (ph.busy || ph.err || ph.data){ photoClear(); }
     clearEl.classList.toggle("on", qEl.value.length > 0);
     if (t) clearTimeout(t);
     t = setTimeout(function(){ if (mode === "stock") renderStock(); else if (mode === "apps") renderApps(); else if (mode === "seal") renderSeal(); else if (mode === "search") renderSearch(); else render(); }, 120);
@@ -8271,6 +8528,427 @@ def _gemini_call(prompt: str, max_tokens: int = 900, temperature: float = 0.2) -
             continue
     return None, last
 
+# ---------------------------------------------------------------------------
+# v58: البحث بالتصويرة (زر 📷 فـ خانة البحث)
+#   POST /api/photo  body = التصويرة (image/*)، ?machine=<اسم الماكينة> اختياري.
+#   التصويرة كتعيش فـ الذاكرة غير: ما كتكتبش فـ القرص، ما كتتسجلش فـ اللوغ،
+#   وكتتمحى من الذاكرة من بعد المعالجة.
+# ---------------------------------------------------------------------------
+PHOTO_MAX_BYTES = 8 * 1024 * 1024      # أقصى حجم للتصويرة (8 ميغا)
+PHOTO_TIMEOUT = 45                      # مهلة Gemini vision (ثانية)
+PHOTO_MAX_REFS = 5                      # أقصى ريفيرونسات كيتقلب عليهم
+PHOTO_TEXT_MAX = 400                    # أقصى طول للنص اللي كيرجع للواجهة
+PHOTO_MAX_MACHINES = 80                 # أقصى عدد ماكينات فـ اللائحة
+
+# نوع القطعة: كلمات بالفرنسية/الألمانية/الإنجليزية والعربية/الدارجة -> نوع واحد
+PHOTO_TYPE_WORDS: Dict[str, Tuple[str, ...]] = {
+    "fuse": ("fuse", "fusible", "sicherung", "schmelzsicherung", "فيوز", "فزيوز"),
+    "sensor": ("sensor", "capteur", "detecteur", "geber", "سنسور", "حساس", "كابتر"),
+    "cable": ("cable", "kabel", "leitung", "كابل", "كيبل"),
+    "bearing": ("bearing", "roulement", "lager", "رولمان", "رولمانة"),
+    "belt": ("belt", "courroie", "riemen", "كوروا", "سير", "حزام"),
+    "contactor": ("contactor", "contacteur", "كونتاكتور", "كونتاكتير"),
+    "relay": ("relay", "relais", "ريليه", "رولي"),
+    "motor": ("motor", "moteur", "موتور", "ماطور"),
+    "valve": ("valve", "vanne", "ventil", "صمام", "فانة"),
+    "switch": ("switch", "interrupteur", "bouton", "taster", "انتروبتور", "بوتون"),
+    "connector": ("connector", "connecteur", "stecker", "كونكتور", "بروان"),
+    "blade": ("blade", "lame", "couteau", "لام", "نصل", "سكين"),
+    "heater": ("heater", "resistance", "chauffage", "heizung", "ريزيستانس", "سخان"),
+    "thermostat": ("thermostat", "ترموستات"),
+    "filter": ("filter", "filtre", "فلتر", "مصفاة"),
+    "lamp": ("lamp", "lampe", "leuchte", "لمبة"),
+}
+
+# كلمات البحث فـ نص الكاتالوج لكل نوع (كيفاش كيتسمى النوع فـ الكتالوجات)
+PHOTO_TYPE_TERMS: Dict[str, Tuple[str, ...]] = {
+    "fuse": ("fuse", "fusible", "sicherung"),
+    "sensor": ("sensor", "capteur", "geber"),
+    "cable": ("cable", "kabel", "leitung"),
+    "bearing": ("roulement", "bearing", "lager"),
+    "belt": ("courroie", "belt", "riemen"),
+    "contactor": ("contacteur", "contactor"),
+    "relay": ("relais", "relay"),
+    "motor": ("moteur", "motor"),
+    "valve": ("vanne", "valve", "ventil"),
+    "switch": ("interrupteur", "bouton", "taster", "switch"),
+    "connector": ("connecteur", "connector", "stecker"),
+    "blade": ("lame", "blade", "couteau"),
+    "heater": ("resistance", "heater", "chauffage"),
+    "thermostat": ("thermostat",),
+    "filter": ("filtre", "filter"),
+    "lamp": ("lampe", "lamp", "leuchte"),
+}
+
+PHOTO_TYPE_LABELS: Dict[str, Tuple[str, str]] = {
+    "fuse": ("فيوز", "fusible"),
+    "sensor": ("سنسور", "capteur"),
+    "cable": ("كابل", "câble"),
+    "bearing": ("رولمان", "roulement"),
+    "belt": ("كوروا", "courroie"),
+    "contactor": ("كونتاكتور", "contacteur"),
+    "relay": ("ريليه", "relais"),
+    "motor": ("موتور", "moteur"),
+    "valve": ("صمام", "vanne"),
+    "switch": ("زر / انتروبتور", "interrupteur"),
+    "connector": ("كونكتور", "connecteur"),
+    "blade": ("لام / سكين", "lame"),
+    "heater": ("ريزيستانس", "résistance"),
+    "thermostat": ("ترموستات", "thermostat"),
+    "filter": ("فلتر", "filtre"),
+    "lamp": ("لمبة", "lampe"),
+}
+
+PHOTO_PROMPT = (
+    "أنت تقرا تصويرة قطعة غيار فـ ورشة تصنيع الكابلات (crimping / sertissage).\n"
+    "1) قرا كل النص والأرقام اللي كتبان فـ التصويرة: اللاصقة، الرقم المحفور، السيري، اسم المصنع.\n"
+    "2) صنّف القطعة فـ نوع واحد.\n"
+    "أعد JSON فقط، بلا شرح وبلا ```، بهاد الشكل بالضبط:\n"
+    '{"refs":["0070383"],"type":"fuse","text":"كل النص اللي قريتو"}\n'
+    "قواعد:\n"
+    "- refs: الأرقام والمراجع كيما كتبان فـ التصويرة (2 إلى 6)، كل واحد فيه 4 حروف/أرقام وأكثر، "
+    "بلا شرح وبلا كلمات عادية (ماشي «fuse» ولا «Sicherung»). إلا ما كان حتى رقم، خليها [].\n"
+    "- type: واحد من: fuse, sensor, cable, bearing, belt, contactor, relay, motor, valve, switch, "
+    "connector, blade, heater, thermostat, filter, lamp, other.\n"
+    "- text: النص الخام اللي قريتو (سطر ولا جوج)، بلا ترجمة وبلا تعليق.\n"
+    "إلا ما قريتي حتى حاجة: {\"refs\":[],\"type\":\"other\",\"text\":\"\"}"
+)
+
+
+def _gemini_vision_call(img: bytes, mime: str, prompt: str, max_tokens: int = 700,
+                        temperature: float = 0.1) -> Tuple[Optional[str], str]:
+    """نداء Gemini vision (تصويرة + نص) مع نفس أسماء النماذج. (النص، سبب الفشل)."""
+    key = _env("GEMINI_API_KEY")
+    if not key:
+        return None, "no_key"
+    body = {
+        "contents": [{"role": "user", "parts": [
+            {"inlineData": {"mimeType": mime or "image/jpeg",
+                            "data": base64.b64encode(img).decode("ascii")}},
+            {"text": prompt},
+        ]}],
+        "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens},
+    }
+    models = [GEMINI_MODEL] + [m for m in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash")
+                               if m != GEMINI_MODEL]
+    last = ""
+    for model in models:
+        url = "https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent" % model
+        try:
+            resp = requests.post(url, params={"key": key}, json=body, timeout=PHOTO_TIMEOUT)
+            if resp.status_code in (400, 401, 403):
+                detail = ""
+                try:
+                    detail = str((resp.json().get("error") or {}).get("message") or "")[:120]
+                except Exception:  # noqa: BLE001
+                    detail = resp.text[:120]
+                last = "HTTP %s %s" % (resp.status_code, detail)
+                log.warning("Gemini vision رفض الطلب (%s): %s", model, last)
+                return None, last
+            if resp.status_code == 404:
+                last = "HTTP 404"
+                continue
+            resp.raise_for_status()
+            data = resp.json()
+            candidates = data.get("candidates") or []
+            if not candidates:
+                last = "empty_candidates"
+                continue
+            pieces = (candidates[0].get("content") or {}).get("parts") or []
+            text = "".join(str(p.get("text") or "") for p in pieces).strip()
+            if not text:
+                last = "empty_text"
+                continue
+            return text, ""
+        except Exception as exc:  # noqa: BLE001 - الشبكة لا تُسقط الموقع
+            last = "%s: %s" % (type(exc).__name__, str(exc)[:120])
+            log.warning("Gemini vision (%s) فشل: %s", model, last)
+            continue
+    return None, last
+
+
+def _photo_sniff(data: bytes) -> str:
+    """نوع التصويرة من البايتات (JPEG/PNG/WebP/HEIC). "" = ماشي تصويرة."""
+    if not data or len(data) < 12:
+        return ""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[4:8] == b"ftyp" and data[8:12].lower() in (b"heic", b"heix", b"hevc", b"mif1", b"msf1", b"avif"):
+        return "image/heic"
+    return ""
+
+
+_PHOTO_JSON = re.compile(r"\{.*\}", re.S)
+
+
+_PHOTO_UNIT = re.compile(
+    r"^\d{1,4}(v|a|w|ma|va|vac|vdc|hz|khz|mm|cm|m|kw|bar|nm|rpm|pf|uf|nf|kg|g|l|ml|s|ms|°c|c)$",
+    re.I,
+)
+
+
+def _photo_clean_ref(value: Any, strict: bool = False) -> str:
+    """ريفيرونس مقبول: 4 إلى 40 حرف/رقم، فيه رقم، وماشي قيمة تقنية (250V, 10A, 5x20)."""
+    tok = " ".join(str(value or "").split()).strip(" .,;:،'\"«»()[]")
+    if not (4 <= len(tok) <= 40):
+        return ""
+    digits = sum(1 for ch in tok if ch.isdigit())
+    if not digits:
+        return ""
+    if _PHOTO_UNIT.match(tok.replace(" ", "")):
+        return ""
+    if strict and digits < 4:
+        return ""
+    if not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z._/\- ]{3,39}", tok):
+        return ""
+    return tok
+
+
+def _word_in(blob: str, word: str) -> bool:
+    if not blob or not word:
+        return False
+    return re.search(r"(?<![0-9a-z\u0600-\u06ff])" + re.escape(word) + r"(?![0-9a-z\u0600-\u06ff])",
+                     blob) is not None
+
+
+def _photo_type(value: Any, text: str = "") -> str:
+    """نوع القطعة: من JSON أولا، وإلا من الكلمات فـ النص (فرنسية/ألمانية/عربية)."""
+    raw = srch_norm(str(value or ""))
+    if raw:
+        for key, words in PHOTO_TYPE_WORDS.items():
+            if raw in words:
+                return key
+    blob = srch_norm((str(value or "") + " " + str(text or ""))[:600])
+    if not blob:
+        return ""
+    for key, words in PHOTO_TYPE_WORDS.items():
+        for w in words:
+            if _word_in(blob, srch_norm(w)):
+                return key
+    return ""
+
+
+def photo_read(img: bytes, mime: str) -> Dict[str, Any]:
+    """قراية التصويرة: (refs، النوع، النص). التصويرة ما كتخزنش فـ حتى بلاصة."""
+    out: Dict[str, Any] = {"ok": False, "refs": [], "type": "", "text": "", "error": ""}
+    raw, err = _gemini_vision_call(img, mime, PHOTO_PROMPT)
+    if raw is None:
+        low = (err or "").lower()
+        out["error"] = "no_key" if err == "no_key" else ("timeout" if "timeout" in low else "gemini_failed")
+        log.info("البحث بالتصويرة: Gemini ما جاوبش (%s)", err)
+        return out
+    data: Dict[str, Any] = {}
+    found = _PHOTO_JSON.search(raw or "")
+    if found:
+        try:
+            parsed = json.loads(found.group(0))
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:  # noqa: BLE001 - رد ماشي JSON: كنستعملو النص الخام
+            data = {}
+    text = " ".join(str(data.get("text") or "").split())[:PHOTO_TEXT_MAX]
+    if not text and not found:
+        text = " ".join(str(raw or "").split())[:PHOTO_TEXT_MAX]
+    refs: List[str] = []
+    for item in (data.get("refs") if data else None) or []:
+        ref = _photo_clean_ref(item)
+        if ref and ref not in refs:
+            refs.append(ref)
+    if not refs:
+        # من النص الخام: صارم، باش «250V» ولا «10A» ما يدخلوش كريفيرونس
+        for tok in _REF_RE.findall(text or str(raw or "")):
+            ref = _photo_clean_ref(tok, strict=True)
+            if ref and ref not in refs:
+                refs.append(ref)
+    out["ok"] = True
+    out["refs"] = refs[:PHOTO_MAX_REFS]
+    out["text"] = text
+    out["type"] = _photo_type(data.get("type") if data else "", text or str(raw or ""))
+    return out
+
+
+def _photo_items(hits: List[Dict[str, Any]], term: str) -> List[Dict[str, Any]]:
+    """نفس شكل نتائج البحث (نفس الواجهة): كاتالوج، صفحة، مقطع. بلا تكرار."""
+    items: List[Dict[str, Any]] = []
+    seen: set = set()
+    for hit in hits:
+        f = hit.get("file") or {}
+        fid = str(f.get("id") or "")
+        if not fid:
+            continue
+        page = hit.get("page")
+        if (fid, page) in seen:
+            continue
+        seen.add((fid, page))
+        info = page_hit(fid, page)
+        snip, occ = page_snippet((info or {}).get("text") or "", term)
+        items.append({
+            "id": fid,
+            "title": f.get("t") or "",
+            "path": f.get("p") or "",
+            "page": page,
+            "url": _page_url(fid, page, term),
+            "pdf": _file_url(fid, f.get("t") or "", page),
+            "snippet": snip or hit.get("snippet") or "",
+            "occ": occ,
+        })
+    return items
+
+
+def photo_machines(allowed: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+    """لائحة الماكينات من فهرس الكاتالوج: اسم المجلد اللي فيه الملفات + عدد الملفات."""
+    index = search_index()
+    if index is None:
+        return []
+    counts: Dict[str, int] = {}
+    names: Dict[str, str] = {}
+    for entry in index.files:
+        if allowed is not None and not _section_ok(_path_section(entry.get("p")), allowed):
+            continue
+        path = str(entry.get("p") or "").strip("/")
+        if not path:
+            continue
+        name = " ".join(path.split("/")[-1].split())[:60]
+        key = srch_norm(name)
+        if not key:
+            continue
+        names.setdefault(key, name)
+        counts[key] = counts.get(key, 0) + 1
+    out = [{"name": names[k], "files": counts[k]} for k in names]
+    out.sort(key=lambda m: m["name"].lower())
+    return out[:PHOTO_MAX_MACHINES]
+
+
+def _photo_match_machine(value: str, machines: List[Dict[str, Any]]) -> str:
+    """اسم الماكينة من اللائحة: تطابق تام، وإلا بداية/احتواء."""
+    want = srch_norm(" ".join(str(value or "").split()))
+    if not want:
+        return ""
+    for m in machines:
+        if srch_norm(m["name"]) == want:
+            return m["name"]
+    for m in machines:
+        key = srch_norm(m["name"])
+        if want in key or key in want:
+            return m["name"]
+    return ""
+
+
+def _photo_machine_fids(index: Any, machine: str, allowed: Optional[List[str]]) -> List[str]:
+    """fids ديال ملفات الماكينة (من مسار الفهرس: ماشي تخمين)."""
+    want = srch_norm(machine)
+    if not want:
+        return []
+    out: List[str] = []
+    for entry in index.files:
+        path = str(entry.get("p") or "")
+        if allowed is not None and not _section_ok(_path_section(path), allowed):
+            continue
+        parts = [p for p in path.split("/") if p.strip()]
+        folder = srch_norm(parts[-1]) if parts else ""
+        if folder != want and want not in srch_norm(path):
+            continue
+        fid = str(entry.get("id") or "")
+        if fid:
+            out.append(fid)
+    return out
+
+
+def photo_type_results(machine: str, type_key: str, allowed: Optional[List[str]],
+                       hidden: Optional[set], admin: bool) -> List[Dict[str, Any]]:
+    """قطع الماكينة اللي من النوع: بحث فـ نص صفحاتها على اسم النوع (ماشي تخمين)."""
+    index = search_index()
+    if index is None or not type_key:
+        return []
+    terms = PHOTO_TYPE_TERMS.get(type_key) or ()
+    if not terms:
+        return []
+    fids = set(_photo_machine_fids(index, machine, allowed))
+    if not fids:
+        return []
+    drop = None if admin else hidden
+    try:
+        hits = index.search(" ".join(terms), 80)
+    except Exception:  # noqa: BLE001
+        return []
+    hits = [h for h in hits if str((h.get("file") or {}).get("id") or "") in fids]
+    hits = [h for h in hits if _hit_allowed(h, allowed, drop)]
+    return _photo_items(hits, terms[0])[:MAX_REF_RESULTS]
+
+
+def photo_payload(img: bytes, mime: str, allowed: Optional[List[str]],
+                  hidden: Optional[set], admin: bool, machine: str = "") -> Dict[str, Any]:
+    """نتيجة البحث بالتصويرة: مراجع -> نتائج، وإلا نوع -> ماكينة -> قطع."""
+    out: Dict[str, Any] = {
+        "ok": False, "error": "", "mode": "", "text": "", "type": "", "type_label": [],
+        "refs": [], "found": [], "missing": [], "results": [], "count": 0,
+        "machines": [], "machine": "",
+    }
+    if not search_available():
+        out["error"] = "index_missing"
+        return out
+    read = photo_read(img, mime)
+    if not read["ok"]:
+        out["error"] = read["error"] or "gemini_failed"
+        return out
+    out["text"] = read["text"]
+    out["type"] = read["type"]
+    if read["type"] in PHOTO_TYPE_LABELS:
+        out["type_label"] = list(PHOTO_TYPE_LABELS[read["type"]])
+    out["refs"] = read["refs"]
+    items: List[Dict[str, Any]] = []
+    seen: set = set()
+    for ref in read["refs"]:
+        found = search_payload(ref, MAX_REF_RESULTS, allowed, hidden, admin)
+        got = found.get("results") or []
+        if found.get("ref_match") and got:
+            out["found"].append(ref)
+            for it in got:
+                key = (it.get("id"), it.get("page"))
+                if key in seen:
+                    continue
+                seen.add(key)
+                item = dict(it)
+                item["ref"] = ref
+                items.append(item)
+        else:
+            out["missing"].append(ref)
+    if items:
+        out["ok"] = True
+        out["mode"] = "ref"
+        out["results"] = items[:MAX_REF_RESULTS]
+        out["count"] = len(out["results"])
+        log.info("البحث بالتصويرة: %d ريفيرونس، %d نتيجة.", len(out["found"]), out["count"])
+        return out
+    out["ok"] = True
+    if not read["type"]:
+        out["mode"] = "none"
+        out["error"] = "no_refs"
+        return out
+    machines = photo_machines(allowed)
+    out["machines"] = machines
+    if machine:
+        name = _photo_match_machine(machine, machines)
+        if not name:
+            out["mode"] = "pick"
+            out["error"] = "machine_unknown"
+            return out
+        out["machine"] = name
+        res = photo_type_results(name, read["type"], allowed, hidden, admin)
+        out["results"] = res
+        out["count"] = len(res)
+        out["mode"] = "type"
+        if not res:
+            out["error"] = "no_parts"
+        return out
+    out["mode"] = "pick"
+    return out
+
+
 
 def _has_arabic(text: str) -> bool:
     return any("\u0600" <= ch <= "\u06ff" for ch in (text or ""))
@@ -8876,10 +9554,64 @@ def _pdf_ref_rects(page: Any, term: str, cap: int = 40) -> Tuple[List[Tuple[floa
     return [], "none"
 
 
+_ICC_STATE: Dict[str, Any] = {"tried": False, "ok": False, "err": ""}
+_ICC_LOCK = threading.Lock()
+
+
+def _icc_on(fitz: Any) -> bool:
+    """إدارة الألوان (ICC): كتخلي MuPDF يحوّل CMYK/ألوان الطباعة لـ sRGB صحيح.
+
+    الاسم ديال الدالة كيتبدل بين نسخ PyMuPDF: set_icc(on) فـ 1.24،
+    وset_icc(on, rgb.icc, cmyk.icc) فـ النسخ الجديدة. كنجربو بجوج ونرجعو
+    False إلا ما كانش مدعوم فـ هاد البناء (الرسم كيكمل عادي).
+    """
+    with _ICC_LOCK:
+        if _ICC_STATE["tried"]:
+            return bool(_ICC_STATE["ok"])
+        _ICC_STATE["tried"] = True
+        setter = getattr(getattr(fitz, "TOOLS", None), "set_icc", None)
+        ok = False
+        err = "no set_icc"
+        if setter is not None:
+            try:
+                setter(True)
+                ok = True
+                err = ""
+            except Exception as exc:  # noqa: BLE001 - بناء بلا ICC
+                err = "%s: %s" % (type(exc).__name__, str(exc)[:80])
+        _ICC_STATE["ok"] = ok
+        _ICC_STATE["err"] = err
+        if ok:
+            log.info("إدارة الألوان (ICC): مفعّلة")
+        else:
+            log.warning("إدارة الألوان (ICC) ما تفعّلتش (%s) - الرسم كيكمل بلاها.", err)
+        return ok
+
+
+def _page_pixmap(fitz: Any, page: Any, dpi: int) -> Any:
+    """رسم الصفحة بـ sRGB بلا شفافية، مع إدارة الألوان إلا كانت متوفرة."""
+    _icc_on(fitz)
+    cs = getattr(fitz, "csRGB", None)
+    pix = None
+    if cs is not None:
+        try:
+            pix = page.get_pixmap(dpi=dpi, colorspace=cs, alpha=False)
+        except Exception:  # noqa: BLE001 - نسخة قديمة بلا colorspace
+            pix = None
+    if pix is None:
+        pix = page.get_pixmap(dpi=dpi)
+    if int(getattr(pix, "n", 3) or 3) != 3:
+        try:
+            pix = fitz.Pixmap(cs or fitz.csRGB, pix)
+        except Exception:  # noqa: BLE001
+            pass
+    return pix
+
+
 def pdf_page_png(fid: str, page_no: int, term: str = "", sel: int = 0,
                  dpi: int = PDF_DPI, boxes: bool = True) -> Tuple[Optional[bytes], str]:
     """PNG ديال صفحة الـ PDF كيما هي، وفوقها المربعات (المختار بالبرتقالي)."""
-    key = "img|%s|%d|%d|%d|%s|%s" % (fid, page_no, dpi, 1 if boxes else 0, sel, term)
+    key = "img|c2|%s|%d|%d|%d|%s|%s" % (fid, page_no, dpi, 1 if boxes else 0, sel, term)
     data = _lru_get(_IMG_MEM, _IMG_MEM_SIZE, key)
     if data is not None:
         return data, ""
@@ -8905,7 +9637,7 @@ def pdf_page_png(fid: str, page_no: int, term: str = "", sel: int = 0,
                     )
                 except Exception:  # noqa: BLE001
                     continue
-        pix = page.get_pixmap(dpi=dpi)
+        pix = _page_pixmap(fitz, page, dpi)
         png = pix.tobytes("png")
         _lru_put(_IMG_MEM, _IMG_MEM_SIZE, key, png, IMG_MEM_BYTES)
         return png, ""
@@ -8978,7 +9710,8 @@ def _dedupe_ref(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 _IMG_CSS = """
-:root{--bg:#e9edf2;--fg:#0f172a;--line:#e2e8f0;--brand:#0b1220;--accent:#c2410c}
+:root{--bg:#e9edf2;--fg:#0f172a;--line:#e2e8f0;--brand:#0b1220;--accent:#c2410c;
+ color-scheme:only light}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0;padding:0}
 body{display:flex;flex-direction:column;background:var(--bg);color:var(--fg);
@@ -9008,11 +9741,12 @@ header p{margin:2px 0 0;font-size:11px;color:#9fb3c8;overflow-wrap:anywhere}
 .term{font-size:11px;font-weight:800;color:#6d28d9;background:#7c3aed1a;border-radius:999px;
  padding:4px 9px;max-width:34vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #stage{flex:1 1 auto;position:relative;overflow:auto;-webkit-overflow-scrolling:touch;
- padding:8px;text-align:center;background:#dfe4ea}
+ padding:8px;text-align:center;background:#dfe4ea;overscroll-behavior:contain}
 #paper{position:relative;display:inline-block;width:100%;margin:0 auto;line-height:0;
- vertical-align:top;touch-action:pan-x pan-y}
+ vertical-align:top;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;
+ -webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 #paper img{width:100%;height:auto;display:block;background:#fff;border-radius:3px;
- box-shadow:0 2px 16px #0f172a26}
+ box-shadow:0 2px 16px #0f172a26;forced-color-adjust:none;-webkit-user-drag:none}
 .box{position:absolute;border:2px solid #b45309;background:#fde04759;border-radius:2px;
  pointer-events:none;box-shadow:0 0 0 1px #fff8}
 .box.cur{border-color:#ea580c;background:#fb923c8c;box-shadow:0 0 0 3px #ea580c55}
@@ -9077,13 +9811,34 @@ _IMG_JS = """
     try { stage.scrollTo({left: left, top: top, behavior: where === "smooth" ? "smooth" : "auto"}); }
     catch (e) { stage.scrollLeft = left; stage.scrollTop = top; }
   }
+  var MINZ = 60, MAXZ = 560;
+  function maxZoom(){
+    var cap = MAXZ;
+    try {
+      var cur = paper.offsetWidth || 0;
+      var base = (cur && zoom) ? (cur * 100 / zoom) : (stage.clientWidth || 1);
+      var nat = (img && img.naturalWidth) ? img.naturalWidth : 0;
+      if (nat && base){ cap = Math.min(MAXZ, Math.round(nat / base * 100)); }
+    } catch (e) {}
+    return Math.max(150, cap);
+  }
   function setZoom(z, keep){
-    zoom = Math.max(60, Math.min(560, Math.round(z)));
+    var hi = maxZoom();
+    zoom = Math.max(MINZ, Math.min(hi, Math.round(z)));
     paper.style.width = zoom + "%";
     if (zlab){ zlab.textContent = zoom + "%"; }
-    if (zin){ zin.disabled = zoom >= 560; }
-    if (zout){ zout.disabled = zoom <= 60; }
+    if (zin){ zin.disabled = zoom >= hi; }
+    if (zout){ zout.disabled = zoom <= MINZ; }
     if (keep){ center("auto"); }
+  }
+  function anchorZoom(z, fx, fy){
+    var before = paper.getBoundingClientRect();
+    var px = before.width ? (fx - before.left) / before.width : 0.5;
+    var py = before.height ? (fy - before.top) / before.height : 0.5;
+    setZoom(z, false);
+    var after = paper.getBoundingClientRect();
+    stage.scrollLeft += (after.left + px * after.width) - fx;
+    stage.scrollTop += (after.top + py * after.height) - fy;
   }
   window.__hitGo = function(d){
     if (!boxes.length) { return; }
@@ -9104,6 +9859,69 @@ _IMG_JS = """
     setZoom(next, true);
   };
   window.__fit = function(){ setZoom(100, true); };
+
+  // v59: زووم بالإصبع (جوج صباع) + ضغطة مزدوجة، وسحب بإصبع وحدة
+  var pinch = null, panning = false, panStart = null, lastTap = 0, tapX = 0, tapY = 0;
+  function tdist(t){
+    var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY;
+    return Math.sqrt(dx * dx + dy * dy) || 1;
+  }
+  try { stage.style.touchAction = "none"; } catch (e) {}
+  stage.addEventListener("touchstart", function(e){
+    var t = e.touches;
+    if (t.length >= 2){
+      e.preventDefault();
+      pinch = {d: tdist(t), z: zoom};
+      panning = false; panStart = null; lastTap = 0;
+      return;
+    }
+    if (t.length === 1){
+      var now = Date.now(), x = t[0].clientX, y = t[0].clientY;
+      if (now - lastTap < 320 && Math.abs(x - tapX) < 30 && Math.abs(y - tapY) < 30){
+        e.preventDefault();
+        lastTap = 0; panning = false; panStart = null;
+        anchorZoom(zoom > 150 ? 100 : Math.min(maxZoom(), 300), x, y);
+        return;
+      }
+      lastTap = now; tapX = x; tapY = y;
+      panning = true; panStart = {x: x, y: y};
+    }
+  }, {passive: false});
+  stage.addEventListener("touchmove", function(e){
+    var t = e.touches;
+    if (t.length >= 2 && pinch){
+      e.preventDefault();
+      anchorZoom(pinch.z * (tdist(t) / pinch.d),
+                 (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+      return;
+    }
+    if (t.length === 1 && panning && panStart){
+      e.preventDefault();
+      stage.scrollLeft -= (t[0].clientX - panStart.x);
+      stage.scrollTop -= (t[0].clientY - panStart.y);
+      panStart = {x: t[0].clientX, y: t[0].clientY};
+    }
+  }, {passive: false});
+  stage.addEventListener("touchend", function(e){
+    if (e.touches.length < 2){ pinch = null; }
+    if (e.touches.length === 0){ panning = false; panStart = null; }
+    else { panning = false; panStart = null; }
+  }, {passive: false});
+  stage.addEventListener("touchcancel", function(){
+    pinch = null; panning = false; panStart = null;
+  });
+
+  // v59: زر PDF كيحل الصفحة فـ تاب جديد، وإلا منعو النوافذ (WebView) كيمشي نفس الصفحة
+  var pdflink = document.getElementById("pdflink");
+  if (pdflink){
+    pdflink.addEventListener("click", function(ev){
+      var href = pdflink.href, w = null;
+      ev.preventDefault();
+      try { w = window.open(href, "_blank"); } catch (e) { w = null; }
+      if (w){ try { w.opener = null; } catch (e) {} return; }
+      setTimeout(function(){ if (!document.hidden){ location.href = href; } }, 120);
+    });
+  }
   if (img){
     img.addEventListener("error", function(){
       if (document.getElementById("imgerr")) { return; }
@@ -9142,7 +9960,7 @@ def page_image_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any
         query.append("q=" + quote(term, safe=""))
     query.append("view=text")
     text_url = "/p/%s/%d?%s" % (fid, page, "&".join(query))
-    img_src = "/pg/%s/%d?dpi=%d&plain=1" % (fid, page, PDF_DPI)
+    img_src = "/pg/%s/%d?dpi=%d&plain=1&cv=2" % (fid, page, PDF_DPI)
     if term:
         img_src += "&q=" + quote(term, safe="")
     rects = view.get("rects") or []
@@ -9155,7 +9973,7 @@ def page_image_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any
             + " / " + str(view.get("pages") or "") + "</p></header>")
 
     bar = ['<div class="bar">',
-           '<a class="btn" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
+           '<a class="btn" id="pdflink" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
            '<a class="btn ghost mini" href="' + esc(text_url) + '" rel="nofollow">النص</a>',
            '<button class="btn ghost mini" type="button" '
            'onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">‹ Retour</button>']
@@ -9200,6 +10018,7 @@ def page_image_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, "
         "maximum-scale=5, user-scalable=yes, viewport-fit=cover\">"
         "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
+        "<meta name=\"color-scheme\" content=\"only light\">"
         "<title>" + (esc(title) or "Document") + " · page " + str(page) + " · " + name + "</title>"
         "<style>" + _IMG_CSS + "</style></head><body>"
         + head + "".join(bar)
@@ -9488,6 +10307,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
         if path == "/downtime/plan":
             self._handle_plan()
             return
+        if path == "/api/photo":
+            # v58: البحث بالتصويرة
+            self._handle_photo()
+            return
         self.close_connection = True
         self._send(
             b'{"error":"not found"}',
@@ -9639,6 +10462,63 @@ class CatalogHandler(BaseHTTPRequestHandler):
         err = plan_action_save(kind, form.get("k") or "", form)
         self._redirect("/downtime?pm=" + quote(err or "ok", safe="")
                        + "&pt=" + quote(kind, safe="") + "#plan")
+
+    def _handle_photo(self) -> None:
+        """v58: POST /api/photo - البحث بالتصويرة (نفس صلاحية البحث SEC_SEARCH).
+
+        body = التصويرة الخام (image/*)، ?machine=<اسم الماكينة> للخطوة الثانية.
+        التصويرة فـ الذاكرة غير: ما كتكتبش فـ القرص وما كتتسجلش، وكتتمحى من بعد الرد.
+        """
+        sess = session_of(self)
+        if not can_use(sess, SEC_SEARCH) or not self._same_origin():
+            self.close_connection = True
+            self._send(b'{"ok":false,"error":"forbidden"}', "application/json; charset=utf-8",
+                       True, cache="no-store", status=403)
+            return
+        try:
+            query = parse_qs(urlsplit(self.path).query)
+            machine = " ".join((query.get("machine") or [""])[0].split())[:80]
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            self.close_connection = True
+            self._send(b'{"ok":false,"error":"empty"}', "application/json; charset=utf-8",
+                       True, cache="no-store", status=400)
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if length <= 0:
+            self.close_connection = True
+            self._send(b'{"ok":false,"error":"empty"}', "application/json; charset=utf-8",
+                       True, cache="no-store", status=400)
+            return
+        if length > PHOTO_MAX_BYTES:
+            # ما كنقراوش الجسم: خاصنا نسدو الاتصال باش ما يبقاش فـ الـ socket
+            self.close_connection = True
+            self._send(json.dumps({"ok": False, "error": "too_big", "max": PHOTO_MAX_BYTES}).encode("utf-8"),
+                       "application/json; charset=utf-8", True, cache="no-store", status=413)
+            return
+        if ctype and not ctype.startswith("image/"):
+            self.close_connection = True
+            self._send(b'{"ok":false,"error":"bad_type"}', "application/json; charset=utf-8",
+                       True, cache="no-store", status=415)
+            return
+        try:
+            img = self.rfile.read(length)
+        except Exception:  # noqa: BLE001
+            self.close_connection = True
+            self._send(b'{"ok":false,"error":"empty"}', "application/json; charset=utf-8",
+                       True, cache="no-store", status=400)
+            return
+        sniffed = _photo_sniff(img)
+        if not sniffed:
+            self._send(b'{"ok":false,"error":"bad_image"}', "application/json; charset=utf-8",
+                       True, cache="no-store", status=415)
+            return
+        admin = sess_is_admin(sess)
+        payload = photo_payload(img, sniffed, sess_allowed(sess),
+                                None if admin else hidden_ids(), admin, machine)
+        del img  # ما كتخزنش: كتتمحى من الذاكرة دغيا
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self._send(body, "application/json; charset=utf-8", True, cache="no-store")
 
     def _handle_login(self) -> None:
         try:
