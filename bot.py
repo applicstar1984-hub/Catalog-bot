@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# v63: لافتات الأقسام الثابتة (Préparation، La coupe، Formation، المخزون...)
+#      كتبع لغة الواجهة فـ كل بلاصة كتبان فيها: بطاقات المجلدات،
+#      الخبز، العنوان، وصناديق Équipe. أسماء مجلدات Drive والمفاتيح
+#      الداخلية ما تبدلاتش (العرض فقط).
+# v62: سجل كل مستعمل: البحث اللي دار والملفات/الصفحات اللي حل، فـ ملف
+#      صغير حدا ملف المستخدمين، خاص بيه وحدو، وكيتصفى بالصلاحيات
+#      (اللي ما بقاش كيشوفو ما كيبانش وما كيتحلش من السجل).
 # v61: مبدل اللغة (FR / EN / AR) فـ الواجهة كاملة: الفرنسية هي الافتراضية، العربية
 #      من اليمين للشمال (التخطيط معكوس)، والاختيار كيتسجل فـ الجهاز. أسماء القطع
 #      والآلات من الكاتالوج ما كتترجمش (غير الواجهة). زائد: زر الرجوع ولّى واضح
@@ -2429,6 +2436,23 @@ UI_STR: Dict[str, Tuple[str, str, str]] = {
                          "file <code>{path}</code> on the server.",
                          "الملف <code>{path}</code> في السيرفر."),
     "prev_option_mark": (" - semaine en cours", " - current week", " - الأسبوع الحالي"),
+    "card_hist": ("Historique", "History", "السجل"),
+    "card_hist_sub": ("Vos recherches et les fichiers ouverts",
+                      "Your searches and the files you opened",
+                      "البحث ديالك والملفات اللي حلّيت"),
+    "hist_title": ("Historique", "History", "السجل"),
+    "hist_empty": ("Rien pour l'instant : vos recherches et les fichiers ouverts "
+                   "apparaîtront ici.",
+                   "Nothing yet: your searches and the files you open will show up here.",
+                   "ما كاين والو دابا: البحث ديالك والملفات اللي كتحل غادي يبانو هنا."),
+    "hist_query": ("Recherche", "Search", "بحث"),
+    "hist_count": ("{n} élément(s)", "{n} item(s)", "{n} عنصر"),
+    "hist_err": ("Impossible de charger l'historique. Réessayez.",
+                 "Could not load the history. Try again.",
+                 "تعذر تحميل السجل. أعد المحاولة."),
+    "section_prep": ("Préparation", "Preparation", "التحضير"),
+    "section_coupe": ("La coupe", "Cutting", "القص"),
+    "section_formation": ("Formation", "Training", "التكوين"),
 }
 
 
@@ -3232,6 +3256,23 @@ html[dir="rtl"] .phcol{padding-right:0;padding-left:22px}
 html[dir="rtl"] .phx{right:auto;left:4px}
 html[dir="rtl"] .pgchip,html[dir="rtl"] .cpchip,html[dir="rtl"] .occchip{direction:ltr}
 html[dir="rtl"] .term{direction:ltr}
+/* v62: سجل المستعمل */
+.histlist{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
+.histrow{display:flex;align-items:center;gap:11px;width:100%;text-align:left;
+  background:var(--card);border:1px solid var(--line);border-radius:12px;
+  padding:11px 12px;color:var(--ink);font:inherit;text-decoration:none;cursor:pointer}
+.histrow:active{background:var(--accent-soft)}
+.histico{flex:0 0 34px;width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:#0ea5e922;color:#0ea5e9}
+.histico svg{width:18px;height:18px;display:block}
+.histico.f{background:#38bdf822;color:#0284c7}
+.histtxt{flex:1 1 auto;min-width:0;display:block}
+.histtxt b{display:block;font-size:14px;line-height:1.35;word-break:break-word}
+.histtxt small{display:block;margin-top:3px;font-size:11.5px;color:var(--muted);
+  word-break:break-word}
+html[dir="rtl"] .histrow{text-align:right}
+html[data-theme="dark"] .histico{background:#0ea5e933;color:#7dd3fc}
+html[data-theme="dark"] .histico.f{background:#38bdf826;color:#7dd3fc}
 __UI_BAR_CSS__</style>
 </head>
 <body>
@@ -3300,6 +3341,13 @@ __UIBAR__
     return s;
   }
   function TP(key, n){ return T(key + (Number(n) > 1 ? "_many" : "_one"), {n: n}); }
+  var SECMAP = __SECMAP__;
+  function SL(name){
+    var s = String(name == null ? "" : name).replace(/\s+/g, " ").trim();
+    if (!s){ return s; }
+    var hit = SECMAP && SECMAP[s.toLowerCase()];
+    return hit ? hit : s;
+  }
   function setBack(on){
     if (!backEl) return;
     backEl.classList.toggle("on", !!on);
@@ -3348,6 +3396,7 @@ __UIBAR__
     if (mode === "apps"){ renderApps(); return; }
     if (mode === "seal"){ renderSeal(); return; }
     if (mode === "search"){ paintSearch(); return; }
+    if (mode === "history"){ renderHistory(); return; }
     var node = cache[currentId()];
     if (!node) return;
     var q = norm(qEl.value.trim());
@@ -3362,14 +3411,15 @@ __UIBAR__
     var cards = (can("stock") ? stockCardHtml() : "") + (can("apps") ? appCardHtml() : "")
       + (can("seal") ? sealCardHtml() : "") + (SEARCH_READY && can("search") ? searchCardHtml() : "")
       + (can("prevention") ? preventionCardHtml() : "")
-      + (can("downtime") ? downtimeCardHtml() : "");
+      + (can("downtime") ? downtimeCardHtml() : "")
+      + historyCardHtml();
     var fh = big && !q ? cards : "";
     for (i = 0; i < folders.length; i++){
       var col = palette(folders[i].name);
       fh += '<button class="cat fcard' + (big ? " big" : "") + '" type="button" data-id="' + esc(folders[i].id) + '" data-name="' + esc(folders[i].name) + '">'
         + '<span class="fico' + (big ? " big" : "") + '" style="background:' + col + '22;color:' + col + '">'
         + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>'
-        + '</span><b>' + esc(folders[i].name) + '</b><span class="fchev">›</span></button>';
+        + '</span><b>' + esc(SL(folders[i].name)) + '</b><span class="fchev">›</span></button>';
     }
     foldersEl.innerHTML = fh;
     foldersEl.hidden = !folders.length;
@@ -3402,9 +3452,9 @@ __UIBAR__
     }
 
     var node2 = stack.length ? stack[stack.length - 1] : null;
-    titleEl.textContent = node2 ? node2.name : T("sections");
+    titleEl.textContent = node2 ? SL(node2.name) : T("sections");
     titleEl.hidden = false;
-    crumbEl.textContent = stack.map(function(s){ return s.name; }).join("  ›  ");
+    crumbEl.textContent = stack.map(function(s){ return SL(s.name); }).join("  \u203a  ");
     crumbEl.hidden = !stack.length;
     setBack(stack.length > 0 || mode !== "browse");
     var nf = (node.folders || []).length, nd = (node.files || []).length;
@@ -3450,6 +3500,93 @@ __UIBAR__
       + '<span style="flex:1 1 auto"><b>' + T("card_dt") + '</b>'
       + '<small>' + T("card_dt_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
+  }
+
+  function historyCardHtml(){
+    return '<button class="stockcard" type="button" id="openHistory">'
+      + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+      + 'stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
+      + '<circle cx="12" cy="12" r="8.4"/><path d="M12 7.4V12l3.2 2"/></svg></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_hist") + '</b>'
+      + '<small>' + T("card_hist_sub") + '</small></span>'
+      + '<span class="fchev">\u203a</span></button>';
+  }
+
+  var hist = {rows: null, err: false};
+
+  function openHistory(){
+    mode = "history";
+    setBack(true);
+    qEl.value = ""; clearEl.classList.remove("on");
+    qEl.placeholder = T("search_ph");
+    qEl.removeAttribute("dir"); qEl.style.textAlign = "";
+    searchWrap.classList.remove("rtl");
+    foldersEl.hidden = true; foldersEl.innerHTML = "";
+    filesTitle.hidden = true;
+    crumbEl.hidden = true;
+    titleEl.textContent = T("hist_title");
+    titleEl.hidden = false;
+    subEl.textContent = "";
+    try { history.pushState({s: 1}, "", "#historique"); } catch (e) {}
+    hist = {rows: null, err: false};
+    filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
+    fetch("/api/history", {cache: "no-store"})
+      .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(j){ hist.rows = (j && j.items) || []; renderHistory(); })
+      .catch(function(){ hist.rows = null; hist.err = true; renderHistory(); });
+  }
+
+  function closeHistory(){
+    mode = "browse";
+    hist = {rows: null, err: false};
+    qEl.value = ""; clearEl.classList.remove("on");
+    filesTitle.hidden = true;
+    foldersEl.hidden = false;
+    render();
+  }
+
+  function histRowHtml(r){
+    if (r.k === "q"){
+      return '<button class="histrow" type="button" data-hq="' + esc(r.q) + '">'
+        + '<span class="histico q" aria-hidden="true">'
+        + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+        + 'stroke-linecap="round"><circle cx="11" cy="11" r="6.6"/><path d="m19 19-3.4-3.4"/></svg>'
+        + '</span><span class="histtxt"><b dir="auto">' + esc(r.q) + '</b>'
+        + '<small>' + T("hist_query") + '</small></span>'
+        + '<span class="go">\u2197</span></button>';
+    }
+    var sub = esc(r.p || "");
+    if (r.n){ sub += (sub ? " \u00b7 " : "") + T("page_chip", {n: r.n}); }
+    return '<a class="histrow" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">'
+      + '<span class="histico f" aria-hidden="true">'
+      + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" '
+      + 'stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/>'
+      + '<path d="M14 3v4h4"/></svg></span>'
+      + '<span class="histtxt"><b dir="auto">' + esc(r.t || r.id) + '</b>'
+      + '<small dir="auto">' + sub + '</small></span>'
+      + '<span class="go">\u2197</span></a>';
+  }
+
+  function renderHistory(){
+    titleEl.textContent = T("hist_title");
+    titleEl.hidden = false;
+    crumbEl.hidden = true;
+    if (hist.err){
+      subEl.textContent = "";
+      filesEl.innerHTML = '<div class="empty">' + T("hist_err") + '</div>';
+      return;
+    }
+    var rows = hist.rows || [];
+    if (!rows.length){
+      subEl.textContent = "";
+      filesEl.innerHTML = '<div class="empty">' + T("hist_empty") + '</div>';
+      return;
+    }
+    var h = '<div class="histlist">', i;
+    for (i = 0; i < rows.length; i++){ h += histRowHtml(rows[i]); }
+    h += '</div>';
+    filesEl.innerHTML = h;
+    subEl.textContent = T("hist_count", {n: rows.length});
   }
 
   function compact(s){
@@ -4283,6 +4420,14 @@ __UIBAR__
   filesEl.addEventListener("click", function(ev){
     var pm = ev.target.closest("[data-pm]");
     if (pm){ window.__photoMachine(pm.getAttribute("data-pm") || ""); return; }
+    var hq = ev.target.closest("[data-hq]");
+    if (hq){
+      var hqq = hq.getAttribute("data-hq") || "";
+      openSearch();
+      qEl.value = hqq; clearEl.classList.add("on");
+      renderSearch();
+      return;
+    }
     var hb = ev.target.closest("[data-hide]");
     if (!hb) return;
     ev.preventDefault();
@@ -4310,6 +4455,7 @@ __UIBAR__
     if (ev.target.closest("#openSearch")){ openSearch(); return; }
     if (ev.target.closest("#openPrevention")){ location.href = "/prevention"; return; }
     if (ev.target.closest("#openDowntime")){ location.href = "/downtime"; return; }
+    if (ev.target.closest("#openHistory")){ openHistory(); return; }
     var btn = ev.target.closest("[data-id]");
     if (!btn) return;
     stack.push({id: btn.dataset.id, name: btn.dataset.name});
@@ -4322,6 +4468,7 @@ __UIBAR__
   window.addEventListener("popstate", function(){
     if (mode === "stock"){ closeStock(); return; }
     if (mode === "search"){ closeSearch(); return; }
+    if (mode === "history"){ closeHistory(); return; }
     if (!stack.length) return;
     stack.pop();
     qEl.value = ""; clearEl.classList.remove("on");
@@ -4334,6 +4481,7 @@ __UIBAR__
     if (mode === "apps"){ closeApps(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (mode === "seal"){ closeSeal(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (mode === "search"){ closeSearch(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
+    if (mode === "history"){ closeHistory(); try { history.replaceState(null, "", location.pathname); } catch (e) {} return; }
     if (!stack.length) return;
     stack.pop();
     qEl.value = ""; clearEl.classList.remove("on");
@@ -4382,6 +4530,7 @@ __UIBAR__
   }
 
   load("");
+  if ((location.hash || "") === "#historique"){ openHistory(); }
   if (SEARCH_READY && can("search")) __searchBoot();
   if ("serviceWorker" in navigator){
     window.addEventListener("load", function(){
@@ -5568,7 +5717,7 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         else:
             where, target = t("staff_local_file"), users_path()
         warn = ('<p class="ok2">' + t_html("staff_saved_in") + " " + html.escape(where)
-                + ' : <code>' + html.escape(target) + '</code></p>')
+                + ': <code>' + html.escape(target) + '</code></p>')
 
     sec_rows = section_catalog()
     people = []
@@ -5762,7 +5911,7 @@ def sections_boxes(current: Any, rows: List[Tuple[str, str, str]]) -> str:
     boxes = []
     for key, fr, ar in rows:
         checked = " checked" if keys is None or _sec_key(key) in chosen else ""
-        label = html.escape(fr) + ((" · " + html.escape(ar)) if ar else "")
+        label = html.escape(section_label(fr))
         boxes.append('<label class="seck"><input type="checkbox" name="s" value="'
                      + html.escape(key) + '"' + checked + '> ' + label + '</label>')
     for key in (keys or []):
@@ -5844,6 +5993,203 @@ def me_page(sess: Dict[str, Any], msg: str = "") -> bytes:
         + "<a href=\"/logout\">" + t_html("nav_logout") + "</a></div>"
     )
     return _auth_page(t("me_title"), t("me_title"), "", body, support_block(sess))
+
+
+# ---------------------------------------------------------------------------
+# v62: سجل كل واحد: البحث اللي دار والملفات/الصفحات اللي حل.
+#   - ملف صغير (_history.json) حدا ملف المستخدمين (نفس مجلد /data).
+#   - مفتاح = اسم المستخدم، آخر 100 مدخل لكل واحد، الأحدث أولا.
+#   - ملف ناقص ولا خايب = سجل خاوي (ما كيسقطش التطبيق).
+#   - القراءة كتصفي: اللي ما بقاش عندو الحق فيه ما كيبانش وما كيتحلش.
+# ---------------------------------------------------------------------------
+HIST_FILE_NAME = re.sub(r"[^A-Za-z0-9._-]", "", _env("HISTORY_FILE_NAME") or "_history.json") or "_history.json"
+HIST_MAX = 100
+_HIST_LOCK = threading.RLock()
+_HIST_CACHE: Dict[str, Any] = {"data": None, "stamp": None}
+
+
+def hist_path() -> str:
+    """حدا ملف المستخدمين: نفس مجلد /data، وإلا مجلد التطبيق."""
+    folder = os.path.dirname(users_path())
+    return os.path.join(folder, HIST_FILE_NAME) if folder else str(BASE_DIR / HIST_FILE_NAME)
+
+
+def _hist_empty() -> Dict[str, Any]:
+    return {"v": 1, "users": {}}
+
+
+def hist_read() -> Dict[str, Any]:
+    path = hist_path()
+    try:
+        stamp = os.stat(path).st_mtime
+    except OSError:
+        return _hist_empty()
+    with _HIST_LOCK:
+        if _HIST_CACHE["data"] is not None and _HIST_CACHE["stamp"] == stamp:
+            return _HIST_CACHE["data"]
+    data = _hist_empty()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        users = raw.get("users") if isinstance(raw, dict) else None
+        if isinstance(users, dict):
+            for name, rows in users.items():
+                if isinstance(rows, list):
+                    data["users"][str(name)] = [r for r in rows if isinstance(r, dict)][:HIST_MAX]
+    except (OSError, ValueError, TypeError):
+        data = _hist_empty()
+    with _HIST_LOCK:
+        _HIST_CACHE["data"] = data
+        _HIST_CACHE["stamp"] = stamp
+    return data
+
+
+def hist_write(data: Dict[str, Any]) -> None:
+    """كتابة ذرية (ملف مؤقت ثم os.replace). أي خطأ كيتجاهل: السجل ماشي حرج."""
+    path = hist_path()
+    tmp = path + ".tmp"
+    with _HIST_LOCK:
+        try:
+            folder = os.path.dirname(path)
+            if folder and not os.path.isdir(folder):
+                os.makedirs(folder, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+            _HIST_CACHE["data"] = data
+            try:
+                _HIST_CACHE["stamp"] = os.stat(path).st_mtime
+            except OSError:
+                _HIST_CACHE["stamp"] = None
+        except OSError:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def hist_add(sess: Optional[Dict[str, Any]], kind: str, text: str = "", fid: str = "",
+             title: str = "", where: str = "", page: int = 0,
+             section: Optional[str] = None) -> None:
+    """تسجيل مدخل. kind = "q" (بحث) ولا "f" (ملف/صفحة)."""
+    name = str((sess or {}).get("name") or "").strip()
+    if not name or not auth_enabled():
+        return
+    entry: Dict[str, Any] = {"k": kind, "ts": int(time.time())}
+    if kind == "q":
+        text = " ".join(str(text or "").split())[:120]
+        if len(text) < 2:
+            return
+        entry["q"] = text
+    else:
+        fid = str(fid or "").strip()
+        if not fid:
+            return
+        entry["id"] = fid
+        entry["t"] = " ".join(str(title or "").split())[:120]
+        entry["p"] = " ".join(str(where or "").split())[:160]
+        entry["n"] = int(page or 0)
+        if section is None:
+            try:
+                section = file_section(fid) or ""
+            except Exception:  # noqa: BLE001 - ما نوقفوش التسجيل على خطأ شبكة
+                section = ""
+        entry["s"] = str(section or "")
+    with _HIST_LOCK:
+        data = hist_read()
+        rows = [r for r in (data["users"].get(name) or [])
+                if not (r.get("k") == kind and r.get("q") == entry.get("q")
+                        and r.get("id") == entry.get("id"))]
+        rows.insert(0, entry)
+        data["users"][name] = rows[:HIST_MAX]
+        hist_write(data)
+
+
+def hist_for(sess: Optional[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """سجل هاد المستعمل فقط، مصفى بالصلاحيات الحالية (الأقسام + الملفات المحجوبة)."""
+    name = str((sess or {}).get("name") or "").strip()
+    if not name or not auth_enabled():
+        return []
+    allowed = sess_allowed(sess)
+    hidden = hidden_ids()
+    search_ok = can_use(sess, SEC_SEARCH)
+    out: List[Dict[str, Any]] = []
+    for row in hist_read()["users"].get(name) or []:
+        kind = str(row.get("k") or "")
+        if kind == "q":
+            if not search_ok:
+                continue
+            text = str(row.get("q") or "").strip()
+            if not text:
+                continue
+            out.append({"k": "q", "q": text, "ts": int(row.get("ts") or 0)})
+            continue
+        if kind != "f":
+            continue
+        fid = str(row.get("id") or "")
+        if not fid or fid in hidden:
+            continue
+        section = str(row.get("s") or "")
+        if not section:
+            try:
+                section = file_section(fid) or ""
+            except Exception:  # noqa: BLE001
+                section = ""
+        # قسم معروف وغير مسموح = ما كيبانش. قسم ما معروفش = نفس سلوك باقي التطبيق (سماح).
+        if section and not _section_ok(section, allowed):
+            continue
+        if _sa_on() and not _in_catalogue(fid):
+            continue
+        page = int(row.get("n") or 0)
+        title = str(row.get("t") or "")
+        url = ("/p/%s/%d" % (fid, page)) if page else ("/f/%s/%s" % (fid, quote(title or "document", safe="")))
+        out.append({"k": "f", "id": fid, "t": title, "p": str(row.get("p") or ""),
+                    "n": page, "url": url, "ts": int(row.get("ts") or 0)})
+    return out[:HIST_MAX]
+
+
+# ---------------------------------------------------------------------------
+# v63: لافتات الأقسام الثابتة بلغة الواجهة. العرض فقط: أسماء مجلدات Drive
+# والمفاتيح الداخلية (preparation / la coupe / stock ...) ما كتبدلش، وأسماء
+# القطع والآلات ما كتترجمش.
+# ---------------------------------------------------------------------------
+SECTION_LABEL_KEYS: Dict[str, str] = {
+    "préparation": "section_prep",
+    "preparation": "section_prep",
+    "la coupe": "section_coupe",
+    "formation": "section_formation",
+    "gestion de stock": "card_stock",
+    "stock": "stock_label",
+    "applicateur": "card_apps",
+    "apps": "card_apps",
+    "accessoires seal": "card_seal",
+    "seal": "card_seal",
+    "prévention": "card_prev",
+    "prevention": "card_prev",
+    "down time": "card_dt",
+    "downtime": "card_dt",
+    "recherche ia": "card_search",
+    "search": "card_search",
+}
+
+
+def section_label(name: Any) -> str:
+    """لافتة قسم بلغة الواجهة الحالية. أي اسم آخر كيرجع كيفما هو."""
+    raw = " ".join(str(name or "").split())
+    if not raw:
+        return raw
+    key = SECTION_LABEL_KEYS.get(_sec_key(raw))
+    return t(key) if key else raw
+
+
+def section_map_js() -> str:
+    """{اسم مطبع: لافتة} للـ JS (بطاقات المجلدات، الخبز، العنوان)."""
+    rows: Dict[str, str] = {}
+    for key in set(list(SECTION_LABEL_KEYS.keys())):
+        rows[key] = t(SECTION_LABEL_KEYS[key])
+    return json.dumps(rows, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
 
 
 def who_chip(sess: Optional[Dict[str, Any]]) -> str:
@@ -7785,6 +8131,7 @@ def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
         .replace("__FOLDERS_ARIA__", t_html("folders_aria"))
         .replace("__NOSCRIPT__", t_html("noscript"))
         .replace("__UI_BAR_CSS__", UI_BAR_CSS)
+        .replace("__SECMAP__", section_map_js())
         .replace("__FOOT__", t_html("foot"))
         .replace("__WHO__", who_chip(user))
         .replace("__SUPPORT__", support_block(user, path))
@@ -11459,6 +11806,34 @@ class CatalogHandler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.end_headers()
 
+    def _hist_note(self, path: str, sess: Optional[Dict[str, Any]]) -> None:
+        """v62: كنسجلو الملف/الصفحة اللي حل المستعمل. أي خطأ كيتجاهل."""
+        try:
+            if not sess:
+                return
+            if path.startswith("/p/"):
+                rest = path[len("/p/"):].split("/")
+                fid = (rest[0] if rest else "").strip()
+                if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
+                    return
+                try:
+                    page = int(rest[1]) if len(rest) > 1 else 1
+                except ValueError:
+                    page = 1
+                info = page_hit(fid, page) or {}
+                meta = info.get("file") or {}
+                hist_add(sess, "f", fid=fid, title=str(meta.get("t") or ""),
+                         where=str(meta.get("p") or ""), page=page)
+            elif path.startswith("/f/"):
+                rest = path[len("/f/"):].split("/", 1)
+                fid = (rest[0] if rest else "").strip()
+                if not re.fullmatch(r"[A-Za-z0-9_-]{10,80}", fid):
+                    return
+                name = unquote(rest[1]) if len(rest) > 1 else ""
+                hist_add(sess, "f", fid=fid, title=name, where="", page=0)
+        except Exception:  # noqa: BLE001 - السجل ما كيسقطش الصفحة
+            log.debug("سجل: تعذر التسجيل", exc_info=True)
+
     def _respond(self, send_body: bool) -> None:
         try:
             set_lang(_cookies(self).get(LANG_COOKIE, ""))
@@ -11606,8 +11981,10 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 self._send_pdf_png(path, query, send_body, sess, admin, None if admin else hidden)
             elif path.startswith("/p/"):
                 # v57: صفحة العرض بالتصويرة (view=text = النص القديم)
+                self._hist_note(path, sess)
                 self._send_page_text(path, query, send_body, sess, admin, None if admin else hidden)
             elif path.startswith("/f/"):
+                self._hist_note(path, sess)
                 self._send_drive_file(path, send_body, sess, None if admin else hidden)
             elif path == "/.well-known/assetlinks.json":
                 self._send(ASSETLINKS_JSON.encode("utf-8"), "application/json", send_body, cache="public, max-age=3600")
@@ -11634,6 +12011,8 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     limit = int((query.get("limit") or ["20"])[0])
                 except ValueError:
                     limit = 20
+                if can_use(sess, SEC_SEARCH):
+                    hist_add(sess, "q", text=q)
                 body = json.dumps(search_payload(q, limit, allowed, hidden, admin),
                                   ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
@@ -11642,8 +12021,18 @@ class CatalogHandler(BaseHTTPRequestHandler):
                     self._send(b'{"ok":false,"error":"forbidden"}', "application/json; charset=utf-8", send_body, cache="no-store", status=403)
                     return
                 q = (query.get("q") or [""])[0]
+                hist_add(sess, "q", text=q)
                 body = json.dumps(ask_payload(q, allowed, None if admin else hidden),
                                   ensure_ascii=False).encode("utf-8")
+                self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
+            elif path == "/api/history":
+                if not sess:
+                    self._send(b'{"ok":false,"error":"unauthorized"}',
+                               "application/json; charset=utf-8", send_body, cache="no-store",
+                               status=401)
+                    return
+                items = hist_for(sess)
+                body = json.dumps({"ok": True, "items": items}, ensure_ascii=False).encode("utf-8")
                 self._send(body, "application/json; charset=utf-8", send_body, cache="no-store")
             elif path == "/api/stock":
                 if not can_use(sess, SEC_STOCK):
