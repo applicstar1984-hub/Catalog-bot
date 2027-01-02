@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# v61: مبدل اللغة (FR / EN / AR) فـ الواجهة كاملة: الفرنسية هي الافتراضية، العربية
+#      من اليمين للشمال (التخطيط معكوس)، والاختيار كيتسجل فـ الجهاز. أسماء القطع
+#      والآلات من الكاتالوج ما كتترجمش (غير الواجهة). زائد: زر الرجوع ولّى واضح
+#      ومكتوب، والوضع الليلي/النهاري أوتوماتيكي (تفضيل الجهاز وإلا الساعة المحلية)
+#      مع زر تبديل. وسمّينا التطبيق فـ الويب «Spare» (تلغرام بقى بحالو).
 # v37: تسجيل دخول للويب (اسم + كود قصير)، جلسة 30 يوما، /staff و /online للمدير.
 # v37.1: البحث بالذكاء الاصطناعي: مهلة أطول مع إعادة محاولة، رجوع تلقائي للـ AI، قاموس ورشة.
 # v38: الاسم فـ الدخول بلا نقط ولا شرطات ولا مسافات (والاسم المكرر كيفشل)، صفحة «الكود ديالي» (/me)، الكود من 3 أرقام.
@@ -1799,8 +1804,10 @@ def _seed_products_file() -> None:
 # لا يمس منطق تلغرام: أي خطأ هنا يُسجّل فقط والبوت يكمل عمله.
 # ---------------------------------------------------------------------------
 WEB_DEFAULT_PORT = 8080
+# v61: اسم التطبيق فـ الويب (البوت فـ تلغرام كيبقى بـ shop_name).
+WEB_NAME = (_env("WEB_NAME") or "Spare").strip() or "Spare"
 
-_WEB_META: Dict[str, Any] = {"name": "Catalogue", "server": None}
+_WEB_META: Dict[str, Any] = {"name": WEB_NAME, "server": None}
 _WEB_LOCK = threading.Lock()
 _WEB_CACHE: Dict[str, Any] = {"key": None, "payload": None}
 _ICON_CACHE: Dict[int, bytes] = {}
@@ -1826,6 +1833,749 @@ self.addEventListener("fetch", (e) => {
   }
   e.respondWith(caches.match(req).then((hit) => hit || fetch(req)));
 });
+"""
+
+
+# ---------------------------------------------------------------------------
+# v61: مبدل اللغة (FR / EN / AR) + الوضع الليلي (auto / light / dark)
+#   - اللغة كتجي من كوكي "lang"، الافتراضي الفرنسية. العربية = dir="rtl".
+#   - النصوص كلها فـ UI_STR: (français, english, العربية).
+#   - نفس القاموس كيتصيفط للصفحة (ui_i18n_js) باش الـ JS يستعمل T("key").
+#   - الوضع الليلي: كوكي "theme" (auto/light/dark). auto = تفضيل الجهاز، وإلا
+#     الساعة المحلية (الليل 19:00-07:00). الكلاسيك كيتصيفط فـ <head> بلا فلاش.
+# ---------------------------------------------------------------------------
+WEB_LANGS: Tuple[str, ...] = ("fr", "en", "ar")
+LANG_COOKIE = "lang"
+THEME_COOKIE = "theme"
+_LANG_TLS = threading.local()
+
+
+def set_lang(lang: Any) -> str:
+    """كيحفظ لغة الطلب فـ الخيط الحالي (كل طلب فـ خيط، ThreadingHTTPServer)."""
+    value = str(lang or "").strip().lower()[:2]
+    if value not in WEB_LANGS:
+        value = "fr"
+    _LANG_TLS.lang = value
+    return value
+
+
+def cur_lang() -> str:
+    value = getattr(_LANG_TLS, "lang", "")
+    return value if value in WEB_LANGS else "fr"
+
+
+def lang_dir(lang: str = "") -> str:
+    return "rtl" if (lang or cur_lang()) == "ar" else "ltr"
+
+
+# (français, english, العربية) — الترتيب بحال WEB_LANGS
+UI_STR: Dict[str, Tuple[str, str, str]] = {
+    # ---- الهيكل: الراس، الأزرار، الرسائل العامة ----
+    "back": ("Retour", "Back", "رجوع"),
+    "loading": ("Chargement…", "Loading…", "التحميل…"),
+    "retry": ("Réessayer", "Try again", "عاود المحاولة"),
+    "offline": ("Hors ligne", "Offline", "بلا اتصال"),
+    "sections": ("Sections", "Sections", "الأقسام"),
+    "files": ("Fichiers", "Files", "الملفات"),
+    "folders_aria": ("Dossiers", "Folders", "المجلدات"),
+    "search_ph": ("Rechercher…", "Search…", "بحث…"),
+    "search_aria": ("Rechercher", "Search", "بحث"),
+    "cam_aria": ("Rechercher avec une photo", "Search with a photo", "بحث بالتصويرة"),
+    "cam_title": ("Rechercher avec une photo", "Search with a photo", "بحث بالتصويرة"),
+    "clear_aria": ("Effacer", "Clear", "مسح"),
+    "noscript": ("Activez JavaScript pour voir le catalogue.",
+                 "Turn on JavaScript to see the catalogue.",
+                 "شعّل JavaScript باش تشوف الكاتالوج."),
+    "foot": ("Catalogue interne · mis à jour automatiquement. "
+             "Pour l'installer : Chrome ⋮ → « Ajouter à l'écran d'accueil ».",
+             "Internal catalogue · updated automatically. "
+             "To install it: Chrome ⋮ → \"Add to Home screen\".",
+             "الكاتالوج الداخلي · كيتحدث بوحدو. "
+             "باش تنصبو: Chrome ⋮ → « زيدو للشاشة الرئيسية »."),
+    "lang_label": ("Langue", "Language", "اللغة"),
+    "theme_label": ("Thème", "Theme", "المظهر"),
+    "theme_auto": ("Thème automatique", "Automatic theme", "المظهر الأوتوماتيكي"),
+    "theme_light": ("Thème clair", "Light theme", "مظهر نهار"),
+    "theme_dark": ("Thème sombre", "Dark theme", "مظهر ليل"),
+    "empty_result": ("Aucun résultat.", "No results.", "ما كاينش نتيجة."),
+    "empty_folder": ("Ce dossier est vide.", "This folder is empty.", "هاد المجلد خاوي."),
+    "no_section": ("Aucune section ne vous est ouverte. Demandez à l'administrateur.",
+                   "No section is open for you. Ask the administrator.",
+                   "ما كاين حتى قسم محلول ليك. طلب من المدير."),
+    "folders_one": ("{n} dossier", "{n} folder", "{n} مجلد"),
+    "folders_many": ("{n} dossiers", "{n} folders", "{n} مجلدات"),
+    "files_one": ("{n} fichier", "{n} file", "{n} ملف"),
+    "files_many": ("{n} fichiers", "{n} files", "{n} ملفات"),
+    "hidden_chip": ("masqué", "hidden", "محجوب"),
+    "hide": ("Masquer", "Hide", "حجب"),
+    "show": ("Afficher", "Show", "بيّن"),
+    "err_label": ("Erreur", "Error", "خطأ"),
+    "near_pick": ("Ce numéro exact n'existe pas. Vouliez-vous l'un de ceux-ci ?",
+                  "That exact number does not exist. Did you mean one of these?",
+                  "ما لقيتش هاذ الرقم بالضبط. واش قصدت واحد من هادو؟"),
+    "stock_label": ("Stock", "Stock", "المخزون"),
+    "folder_load_err": ("Impossible de charger ce dossier. Vérifiez la connexion puis "
+                        "réessayez.",
+                        "Could not load this folder. Check the connection and try again.",
+                        "تعذر تحميل هذا المجلد. تحقق من الاتصال ثم أعد المحاولة."),
+    "search_mode_ph": ("Mot-clé, référence ou question…", "Keyword, reference or question…",
+                       "كلمة، ريفيرونس ولا سؤال…"),
+    "ph_pick_type": ("Choisissez la machine : les pièces de ce type ({type}) dans le catalogue",
+                      "Choose the machine: parts of this type ({type}) in the catalogue",
+                      "اختار الماكينة باش نوريك قطع {type} اللي كاينة فـ الكاتالوج"),
+
+    # ---- كارتات الأقسام ----
+    "card_stock": ("Gestion de stock", "Stock management", "تسيير المخزون"),
+    "card_stock_sub": ("Référence, description, emplacement, quantité",
+                       "Reference, description, location, quantity",
+                       "المرجع، الوصف، البلاصة، الكمية"),
+    "card_apps": ("Applicateur", "Applicator", "الأبليكاتور"),
+    "card_apps_sub": ("Référence applicateur → les pièces qui vont avec",
+                      "Applicator reference → the matching parts",
+                      "رقم الأبليكاتور → القطع اللي كتخدم بيه"),
+    "card_seal": ("Accessoires seal", "Seal accessories", "أكسسوارات السيل"),
+    "card_seal_sub": ("Référence applicateur → l'accessoire (Komax / Schleuniger)",
+                      "Applicator reference → the accessory (Komax / Schleuniger)",
+                      "رقم الأبليكاتور → الأكسسوار (Komax / Schleuniger)"),
+    "card_prev": ("Prévention", "Preventive plan", "الصيانة الوقائية"),
+    "card_prev_sub": ("Maintenance préventive · machines de la semaine",
+                      "Preventive maintenance · this week's machines",
+                      "الصيانة الوقائية · آلات الأسبوع"),
+    "card_dt": ("Down time", "Down time", "التوقفات"),
+    "card_dt_sub": ("Analyse des arrêts · causes et équipements",
+                    "Downtime analysis · causes and equipment",
+                    "تحليل التوقفات · الأسباب والمعدات"),
+    "card_search": ("Recherche IA dans les catalogues",
+                    "AI search in the catalogues",
+                    "بحث بالذكاء الاصطناعي فـ الكتالوجات"),
+    "card_search_sub": ("Recherche dans le texte de tous les fichiers — références, "
+                        "machines, procédures",
+                        "Search the text of every file — references, machines, procedures",
+                        "بحث في نص جميع الملفات — مراجع، آلات، إجراءات"),
+
+    # ---- المخزون ----
+    "stock_ph": ("Référence ou description…", "Reference or description…",
+                 "المرجع ولا الوصف…"),
+    "stock_hint": ("Entrez la référence de la pièce (par ex. 0037634) ou un mot de la "
+                   "description : je vous donne l'emplacement et la quantité.",
+                   "Enter the part reference (e.g. 0037634) or a word from the description: "
+                   "I'll give you the location and the quantity.",
+                   "كتب المرجع ديال القطعة (مثلا 0037634) ولا كلمة من الوصف، "
+                   "وأنا نقول ليك البلاصة والكمية."),
+    "stock_load_err": ("Impossible de charger le stock. Réessayez.",
+                       "Could not load the stock. Try again.",
+                       "تعذر تحميل المخزون. أعد المحاولة."),
+    "stock_empty": ("Le stock est vide pour le moment.", "The stock is empty right now.",
+                    "المخزون فارغ حاليا."),
+    "stock_notfound": ("Absent du stock : « {q} »", "Not in stock: \"{q}\"",
+                       "ما كاينش في المخزون: « {q} »"),
+    "stock_total": ("{n} pièces en stock", "{n} parts in stock",
+                    "{n} قطعة فالمخزون"),
+    "stock_all": ("Toutes les pièces : {n} · faites défiler ou tapez pour chercher",
+                  "All parts: {n} · scroll or type to search",
+                  "كل القطع: {n} · سكرولي ولا كتب للبحث"),
+    "stock_hits": ("{n} résultat(s)", "{n} result(s)", "{n} نتيجة"),
+    "stock_showing": (" (affichés : {m})", " (showing {m})", " (نبين {m})"),
+    "stock_more": ("Plus de pièces ({n} restantes)", "More parts ({n} left)",
+                   "زيد القطع ({n} باقين)"),
+    "chip_left": ("reste {n}", "{n} left", "باقي {n}"),
+    "chip_none": ("0 · absent", "0 · none", "0 · ما كاينش"),
+    "chip_available": ("disponible ✓", "available ✓", "متوفر ✓"),
+    "chip_out": ("absent du stock", "not in stock", "ما كاينش فالمخزون"),
+    "chip_approx": ("≈ {ref}", "≈ {ref}", "≈ {ref}"),
+    "parts_count": ("{n} pièce(s)", "{n} part(s)", "{n} قطعة"),
+    "search_btn": ("Rechercher", "Search", "بحث"),
+
+    # ---- الأبليكاتور ----
+    "apps_ph": ("Référence applicateur…", "Applicator reference…", "رقم الأبليكاتور…"),
+    "apps_hint": ("Entrez la référence de l'applicateur (par ex. S14100546.30268) "
+                  "puis cliquez sur Rechercher.",
+                  "Enter the applicator reference (e.g. S14100546.30268) then tap Search.",
+                  "كتب رقم الأبليكاتور (مثلا S14100546.30268) وكليكي على Rechercher."),
+    "apps_count": ("{n} applicateur(s)", "{n} applicator(s)", "{n} أبليكاتور"),
+    "apps_near": ("{n} résultat(s) proche(s)", "{n} close match(es)", "{n} نتيجة قريبة"),
+    "apps_notfound": ("Applicateur introuvable : « {q} »",
+                      "Applicator not found: \"{q}\"", "ما لقيتش الأبليكاتور: « {q} »"),
+    "apps_noparts": ("Cet applicateur n'a aucune pièce enregistrée.",
+                     "This applicator has no recorded part.",
+                     "هاد الأبليكاتور ما عندو حتى قطعة مسجلة."),
+    "apps_load_err": ("Impossible de charger les applicateurs. Réessayez.",
+                      "Could not load the applicators. Try again.",
+                      "تعذر تحميل الأبليكاتور. أعد المحاولة."),
+
+    # ---- أكسسوارات السيل ----
+    "seal_ph": ("Référence applicateur…", "Applicator reference…", "رقم الأبليكاتور…"),
+    "seal_hint": ("Entrez la référence de l'applicateur (Komax ou Schleuniger) "
+                  "puis cliquez sur Rechercher.",
+                  "Enter the applicator reference (Komax or Schleuniger) then tap Search.",
+                  "كتب رقم الأبليكاتور (Komax ولا Schleuniger) وكليكي على Rechercher."),
+    "seal_count": ("{komax} Komax · {schleuniger} Schleuniger",
+                   "{komax} Komax · {schleuniger} Schleuniger",
+                   "{komax} Komax · {schleuniger} Schleuniger"),
+    "seal_near": ("{n} résultat(s) proche(s)", "{n} close match(es)", "{n} نتيجة قريبة"),
+    "seal_notfound": ("Aucun accessoire pour cet applicateur : « {q} »",
+                      "No accessory for this applicator: \"{q}\"",
+                      "ما لقيتش أكسسوار لهاد الأبليكاتور: « {q} »"),
+    "seal_load_err": ("Impossible de charger les accessoires. Réessayez.",
+                      "Could not load the accessories. Try again.",
+                      "تعذر تحميل الأكسسوار. أعد المحاولة."),
+    "seal_copy": ("version {n}", "version {n}", "نسخة {n}"),
+
+    # ---- البحث بالذكاء الاصطناعي ----
+    "search_title": ("Recherche IA dans les catalogues", "AI search in the catalogues",
+                     "بحث بالذكاء الاصطناعي فـ الكتالوجات"),
+    "search_hint": ("Entrez une référence (PNOZ X2.1, 870340046), un nom de machine "
+                    "(Zeta 633) ou un terme technique (hauteur de sertissage). "
+                    "La recherche ignore les accents et tolère les fautes de frappe.",
+                    "Enter a reference (PNOZ X2.1, 870340046), a machine name "
+                    "(Zeta 633) or a technical term (crimp height). "
+                    "The search ignores accents and tolerates typing mistakes.",
+                    "كتب ريفيرونس (PNOZ X2.1، 870340046)، ولا اسم ماكينة (Zeta 633) "
+                    "ولا كلمة تقنية (hauteur de sertissage). البحث كيتجاهل التشكيل "
+                    "وكيتحمل الأخطاء فـ الكتابة."),
+    "ai_busy": ("Recherche IA en cours…", "AI search running…", "كنتقلب بالـ AI…"),
+    "ai_note": ("Après une longue inactivité, la première réponse peut prendre "
+                "jusqu'à une minute.",
+                "After a long idle period the first answer can take up to a minute.",
+                "إلا كان التطبيق ساكت شي مدة، أول جواب يقدر ياخد دقيقة."),
+    "ai_answer": ("Réponse IA", "AI answer", "جواب الـ AI"),
+    "ai_ask": ("Demander à l'IA", "Ask the AI", "سول الـ AI"),
+    "ai_ask_sub": ("Réponse basée sur ces résultats", "Answer based on these results",
+                   "جواب مبني على هاد النتائج"),
+    "ai_auto_note": ("Aucun fichier ne correspond à cette recherche : voici la réponse "
+                     "de l'IA.",
+                     "No file matches this search: here is the AI answer.",
+                     "ما لقيتش فـ الملفات، هاد الجواب من الـ AI."),
+    "ai_sources": ("Sources :", "Sources:", "المصادر:"),
+    "ai_no_extract": ("Aucun extrait trouvé dans les catalogues pour cette question.",
+                      "No excerpt found in the catalogues for this question.",
+                      "ما لقيت حتى مقطع فـ الكتالوجات على هاد السؤال."),
+    "ai_unreachable": ("Impossible de joindre l'IA. Les résultats restent affichés "
+                       "ci-dessous.",
+                       "The AI could not be reached. The results stay below.",
+                       "ما قدرتش نوصل للـ AI. النتائج باقية تحت."),
+    "search_loading": ("Recherche…", "Searching…", "جاري البحث…"),
+    "search_err": ("Recherche impossible. Vérifiez la connexion et réessayez.",
+                   "Search failed. Check the connection and try again.",
+                   "تعذر البحث. تحقق من الاتصال وأعد المحاولة."),
+    "index_missing": ("L'index de recherche n'est pas disponible sur le serveur.",
+                      "The search index is not available on the server.",
+                      "فهرس البحث غير متوفر على الخادم حاليا."),
+    "ref_ok": ("Référence trouvée dans {n} catalogue(s)",
+               "Reference found in {n} catalogue(s)",
+               "الريفيرونس كاين في {n} كاتالوج"),
+    "ref_missing": ("Référence « {q} » introuvable dans les catalogues. Vérifiez les "
+                    "chiffres ; sinon elle n'est pas dans les catalogues auxquels vous "
+                    "avez accès.",
+                    "Reference \"{q}\" not found in the catalogues. Check the digits; "
+                    "otherwise it is not in the catalogues you have access to.",
+                    "ما لقيتش هاد الريفيرونس فـ الكاتالوج. تأكد من الأرقام، وإلا راه "
+                    "ماكاينش في الكتالوجات اللي عندك صلاحية عليها."),
+    "nothing_found": ("Rien trouvé dans le texte des catalogues pour : « {q} »",
+                      "Nothing found in the catalogue text for: \"{q}\"",
+                      "ما لقيتش والو في نص الكتالوجات على: « {q} »"),
+    "near_results": ("résultats proches — la référence exacte n'est pas dedans",
+                     "close results — the exact reference is not among them",
+                     "نتائج قريبة، ولكن الريفيرونس ماشي فيها"),
+    "page_chip": ("page {n}", "page {n}", "صفحة {n}"),
+    "copies_chip": ("{n} copies", "{n} copies", "{n} نسخ"),
+    "results_count": ("{n} résultat(s)", "{n} result(s)", "{n} نتيجة"),
+
+    # ---- البحث بالتصويرة ----
+    "ph_reading": ("Lecture de la photo…", "Reading the photo…", "كنقرا التصويرة…"),
+    "ph_pick": ("Choisissez la machine : les pièces de ce type dans le catalogue",
+                "Choose the machine: the parts of this type in the catalogue",
+                "اختار الماكينة باش نوريك قطع هاد النوع اللي كاينة فـ الكاتالوج"),
+    "ph_machine_ph": ("Nom de la machine…", "Machine name…", "اسم الماكينة…"),
+    "ph_show": ("Afficher", "Show", "بيّن"),
+    "ph_retry": ("Réessayer 📷", "Try again 📷", "عاود 📷"),
+    "ph_close": ("Fermer", "Close", "سد"),
+    "ph_type_label": ("{type} · {count} pièce(s)", "{type} · {count} part(s)",
+                      "{type} · {count} قطعة"),
+    "ph_no_key": ("Recherche photo non configurée (clé Gemini absente sur le serveur).",
+                  "Photo search is not set up (no Gemini key on the server).",
+                  "البحث بالتصويرة ما مفعّلش: مفتاح Gemini ناقص فـ السيرفر."),
+    "ph_timeout": ("L'IA n'a pas répondu à temps. Réessayez.",
+                   "The AI did not answer in time. Try again.",
+                   "الـ IA ما جاوباتش فـ الوقت. عاود المحاولة."),
+    "ph_gemini_failed": ("Impossible de lire la photo. Réessayez, avec une écriture nette.",
+                         "Could not read the photo. Try again with clear writing.",
+                         "ما قدرتش نقرا التصويرة. عاود، وخلي الكتابة واضحة."),
+    "ph_bad_image": ("Ce fichier n'est pas une image (JPEG ou PNG).",
+                     "This file is not an image (JPEG or PNG).",
+                     "هاد الملف ماشي تصويرة (JPEG ولا PNG)."),
+    "ph_too_big": ("Photo trop lourde : 8 Mo maximum.", "Photo too large: 8 MB maximum.",
+                   "التصويرة كبيرة بزاف: أقصى 8 ميغا."),
+    "ph_empty": ("Photo vide. Réessayez.", "Empty photo. Try again.", "التصويرة خاوية. عاود."),
+    "ph_forbidden": ("Recherche non autorisée pour votre compte.",
+                     "Search is not allowed for your account.",
+                     "ما عندكش صلاحية البحث."),
+    "ph_no_refs": ("Aucune référence lisible sur la photo. Rapprochez-vous de l'étiquette.",
+                   "No readable reference on the photo. Move closer to the label.",
+                   "ما لقيت حتى رقم مقروء فـ التصويرة. قرّب الكاميرا من اللاصقة وعاود."),
+    "ph_machine_unknown": ("Machine introuvable dans le catalogue. Choisissez dans la liste.",
+                           "Machine not found in the catalogue. Pick one from the list.",
+                           "ما لقيتش هاد الماكينة فـ الكاتالوج. اختار واحدة من اللائحة."),
+    "ph_no_parts": ("Ce type n'apparaît pas dans les pages de cette machine.",
+                    "This type does not appear in this machine's pages.",
+                    "هاد النوع ما لقيتوش فـ صفحات هاد الماكينة."),
+    "ph_network": ("Connexion impossible. Vérifiez le réseau.",
+                   "Cannot connect. Check the network.", "تعذر الاتصال. تحقق من الشبكة."),
+    "ph_failed": ("Une erreur est survenue. Réessayez.", "Something went wrong. Try again.",
+                  "ما قدرتش نكمل. عاود."),
+
+    # ---- صفحة العرض (PDF) ----
+    "pg_doc": ("Document", "Document", "ملف"),
+    "pg_page": ("page {n}", "page {n}", "صفحة {n}"),
+    "pg_text": ("Texte", "Text", "النص"),
+    "pg_image": ("Image", "Image", "التصويرة"),
+    "pg_prev": ("précédent", "previous", "اللي قبل"),
+    "pg_next": ("suivant", "next", "اللي بعد"),
+    "pg_zoom_out": ("zoom arrière", "zoom out", "تصغير"),
+    "pg_zoom_in": ("zoom avant", "zoom in", "تكبير"),
+    "pg_open_pdf": ("ouvrir le PDF", "open the PDF", "حل الـ PDF"),
+    "pg_not_indexed": ("Cette page n'est pas dans l'index du texte : ouvrez le PDF.",
+                       "This page is not in the text index: open the PDF.",
+                       "هاد الصفحة ما كانتش في نص الفهرس: حل الـ PDF."),
+    "pg_no_text": ("Cette page ne contient pas de texte (PDF scanné) : ouvrez le PDF.",
+                   "This page has no text (scanned PDF): open the PDF.",
+                   "هاد الصفحة ما فيهاش نص (PDF مصوّر/سكانّي): حل الـ PDF."),
+    "pg_ref_absent": ("Référence « {q} » introuvable dans le texte de cette page : "
+                      "ouvrez le PDF.",
+                      "Reference \"{q}\" not found in this page's text: open the PDF.",
+                      "الريفيرونس « {q} » ما لقيتوش في نص هاد الصفحة: حل الـ PDF."),
+    "pg_occurrences": ("{n} occurrences · utilisez ‹ › pour vous déplacer",
+                       "{n} occurrences · use ‹ › to move between them",
+                       "{n} تكرارات · استعمل ‹ › للتنقّل"),
+    "pg_ref_partial": ("Référence trouvée en partie seulement.",
+                       "The reference was found only in part.",
+                       "الريفيرونس كاملة ما تلقاتش: هادو المواضع اللي لقيت."),
+    "pg_diagram": ("Le diagramme reste affiché.", "The diagram stays on screen.",
+                   "الدياجرام باقي معروض."),
+    "pg_printed": ("Édité le {when}", "Printed on {when}", "طُبع فـ {when}"),
+
+    # ---- الدخول والحساب ----
+    "login_title": ("Connexion", "Sign in", "الدخول"),
+    "login_name": ("Nom", "Name", "الاسم"),
+    "login_code": ("Code", "Code", "الكود"),
+    "login_enter": ("Entrer", "Enter", "دخول"),
+    "login_note": ("Chaque employé a son nom et son code. Demandez-les à l'administrateur.",
+                   "Every employee has their own name and code. Ask the administrator.",
+                   "كل واحد عندو السمية والكود ديالو. طلبهم من المدير."),
+    "login_err1": ("Nom ou code incorrect. Vérifiez auprès de l'administrateur.",
+                   "Wrong name or code. Check with the administrator.",
+                   "السمية ولا الكود ماشي هو. تحقق مع المدير."),
+    "login_err2": ("Trop de tentatives. Réessayez dans quelques minutes.",
+                   "Too many attempts. Try again in a few minutes.",
+                   "محاولات كثيرة. عاود من بعد شي دقائق."),
+    "login_err3": ("Session expirée. Reconnectez-vous.", "Session expired. Sign in again.",
+                   "الجلسة سالات. عاود الدخول."),
+    "login_not_setup": ("Connexion non configurée", "Sign-in is not set up", "الدخول ما مضبوطش"),
+    "login_not_setup_body": ("Aucun code n'est défini sur le serveur. Ajoutez la variable "
+                             "USERS_JSON (ou ADMIN_CODE) dans Railway, puis rechargez "
+                             "cette page.",
+                             "No code is set on the server. Add the USERS_JSON variable "
+                             "(or ADMIN_CODE) in Railway, then reload this page.",
+                             "ما كاين حتى كود مضبوط فـ السيرفر. زيد USERS_JSON "
+                             "(ولا ADMIN_CODE) فـ Railway، ومن بعد عاود حمل هاد الصفحة."),
+    "staff_only": ("Accès réservé au personnel", "Staff only", "مخصص للموظفين"),
+    "denied_title": ("Accès refusé", "Access denied", "الدخول ممنوع"),
+    "denied_admin": ("Cette page est réservée à l'administrateur.",
+                     "This page is for the administrator only.",
+                     "هاد الصفحة مخصصة للمدير وحدو."),
+    "back_catalogue": ("Retour au catalogue", "Back to the catalogue", "رجع للكاتالوج"),
+    "switch_account": ("Changer de compte", "Switch account", "بدل الحساب"),
+    "nav_catalogue": ("Catalogue", "Catalogue", "الكاتالوج"),
+    "nav_staff": ("Équipe", "Team", "الفريق"),
+    "nav_online": ("En ligne", "Online", "المتصلين"),
+    "nav_logout": ("Sortir", "Sign out", "خروج"),
+    "nav_me": ("Changer le code", "Change code", "بدل الكود"),
+    "nav_prevention": ("Prévention", "Preventive plan", "الصيانة الوقائية"),
+    "nav_downtime": ("Down time", "Down time", "التوقفات"),
+    "badge_admin": ("Admin", "Admin", "مدير"),
+
+    # ---- صفحة الكود ديالي ----
+    "me_title": ("Changer le code", "Change the code", "بدل الكود"),
+    "me_intro": ("Votre code personnel sert à vous connecter : changez-le ici quand "
+                 "vous voulez.",
+                 "Your personal code is what you sign in with: change it here whenever "
+                 "you like.",
+                 "الكود ديالك هو اللي كتدخل بيه للتطبيق: بدلو من هنا وقتما بغيتي."),
+    "me_current": ("Code actuel", "Current code", "الكود الحالي"),
+    "me_new": ("Nouveau code (3 à 6 chiffres)", "New code (3 to 6 digits)",
+               "الكود الجديد (3 حتى 6 أرقام)"),
+    "me_confirm": ("Confirmer le nouveau code", "Confirm the new code",
+                   "أكد الكود الجديد"),
+    "me_submit": ("Changer le code", "Change the code", "بدل الكود"),
+    "me_after": ("Après le changement, connectez-vous avec le nouveau code.",
+                 "After the change, sign in with the new code.",
+                 "من بعد التبديل، الدخول كيولي بالكود الجديد."),
+    "me_ok": ("Code modifié.", "Code changed.", "تبدل الكود ديالك."),
+    "me_ecode": ("Le nouveau code doit être de 3 à 6 chiffres.",
+                 "The new code must be 3 to 6 digits.",
+                 "الكود الجديد خاصو يكون من 3 حتى 6 أرقام."),
+    "me_ebadcode": ("Le code actuel est incorrect.", "The current code is wrong.",
+                    "الكود الحالي ماشي هو."),
+    "me_emismatch": ("Les deux nouveaux codes ne correspondent pas.",
+                     "The two new codes do not match.", "الكودين الجديدين ما متطابقينش."),
+    "me_edupcode": ("Ce code est déjà utilisé par quelqu'un d'autre.",
+                    "That code is already used by someone else.",
+                    "هاد الكود مستعمل من شي حد آخر."),
+    "me_enouser": ("Compte introuvable : parlez-en à l'administrateur.",
+                   "Account not found: talk to the administrator.",
+                   "ما لقيتش الحساب ديالك: تواصل مع المدير."),
+
+    # ---- صفحة الفريق (Équipe) ----
+    "staff_title": ("Équipe", "Team", "الفريق"),
+    "staff_added": ("Personne ajoutée.", "Person added.", "تزادت الشخص."),
+    "staff_code_changed": ("Code modifié.", "Code changed.", "تبدل الكود."),
+    "staff_removed": ("Personne retirée.", "Person removed.", "تحيدت الشخص."),
+    "staff_ename": ("Le nom ne peut pas être vide.", "The name cannot be empty.",
+                    "السمية ما تقدرش تكون خاوية."),
+    "staff_ecode": ("Le code doit être de 3 à 6 chiffres.", "The code must be 3 to 6 digits.",
+                    "الكود خاصو يكون من 3 حتى 6 أرقام."),
+    "staff_edupname": ("Ce nom existe déjà.", "That name already exists.",
+                       "هاد السمية كاينة من قبل."),
+    "staff_edupcode": ("Ce code est déjà utilisé par quelqu'un d'autre.",
+                       "That code is already used by someone else.",
+                       "هاد الكود مستعمل من شي حد آخر."),
+    "staff_enouser": ("Personne trouvée avec ce nom.", "No one found with that name.",
+                      "ما لقيت حتى واحد بهاد السمية."),
+    "staff_elastadmin": ("Impossible : c'est le dernier administrateur.",
+                         "Not possible: this is the last administrator.",
+                         "ما يمكنش: هادا آخر مدير."),
+    "staff_sections_ok": ("Sections enregistrées.", "Sections saved.", "تسجلو الأقسام."),
+    "staff_hidden": ("Fichier masqué.", "File hidden.", "تحجب الملف."),
+    "staff_shown": ("Fichier affiché à nouveau.", "File shown again.", "رجع الملف كيبان."),
+    "staff_ebadfile": ("Fichier inconnu.", "Unknown file.", "ملف ما معروفش."),
+    "staff_not_saved": ("Non enregistré :", "Not saved:", "ما تسجلش:"),
+    "staff_mem_only": ("Les changements restent en mémoire et seront perdus au redémarrage.",
+                       "The changes stay in memory and will be lost on restart.",
+                       "التبديلات كاينين غير فالذاكرة وغادي يضيعو من بعد إعادة التشغيل."),
+    "staff_saved_in": ("Liste enregistrée dans", "List saved in", "اللائحة تسجلت فـ"),
+    "staff_new_code": ("Nouveau code", "New code", "كود جديد"),
+    "staff_change": ("Changer", "Change", "بدل"),
+    "staff_remove": ("Retirer", "Remove", "حيّد"),
+    "staff_visible_sections": ("Sections visibles :", "Visible sections:", "الأقسام اللي كيبان:"),
+    "staff_admin_all": ("Administrateur : voit toutes les sections.",
+                        "Administrator: sees every section.",
+                        "المدير: كيشوف كل الأقسام."),
+    "staff_save_sections": ("Enregistrer les sections", "Save the sections",
+                            "سجل الأقسام"),
+    "staff_none": ("Aucune personne.", "No one yet.", "ما كاين حتى واحد."),
+    "staff_people": ("Équipe ({n})", "Team ({n})", "الفريق ({n})"),
+    "staff_search_ph": ("Chercher un nom ou un matricule…",
+                        "Search a name or a staff number…",
+                        "قلب على سمية ولا ماتريكول…"),
+    "staff_search_aria": ("Chercher une personne", "Search a person", "قلب على واحد"),
+    "staff_search_count": ("{shown} sur {total}", "{shown} of {total}",
+                           "{shown} من {total}"),
+    "staff_search_none": ("Aucun nom ne correspond.", "No name matches.",
+                          "ما كاين حتى سمية كتطابق."),
+    "staff_add_title": ("Ajouter une personne", "Add a person", "زيد واحد"),
+    "staff_code_field": ("Code (3 à 6 chiffres)", "Code (3 to 6 digits)",
+                         "الكود (3 حتى 6 أرقام)"),
+    "staff_is_admin": ("Administrateur", "Administrator", "مدير"),
+    "staff_add_btn": ("Ajouter", "Add", "زيد"),
+    "staff_source": ("Source :", "Source:", "المصدر:"),
+    "staff_codes_here": ("Les codes ne s'affichent que sur cette page.",
+                         "The codes only show on this page.",
+                         "الأكواد كيبانو غير فـ هاد الصفحة."),
+    "staff_hidden_title": ("Fichiers masqués ({n})", "Hidden files ({n})",
+                           "الملفات المحجوبة ({n})"),
+    "staff_hidden_note": ("Invisibles pour tout le monde sauf vous.",
+                          "Invisible to everyone except you.",
+                          "ما كيبانوش لحتى واحد غير ليك."),
+    "staff_all_sections": ("Toutes les sections", "All sections", "كل الأقسام"),
+    "staff_local_file": ("le fichier local", "the local file", "الملف المحلي"),
+
+    # ---- صفحة المتصلين ----
+    "online_title": ("En ligne", "Online", "المتصلين"),
+    "online_now": ("En ligne maintenant ({n})", "Online now ({n})", "متصلين دابا ({n})"),
+    "online_note": ("Actifs dans les 10 dernières minutes.",
+                    "Active in the last 10 minutes.", "نشيطين فـ آخر 10 دقايق."),
+    "online_name": ("Nom", "Name", "السمية"),
+    "online_last": ("Dernière activité", "Last activity", "آخر نشاط"),
+    "online_just_now": ("à l'instant", "just now", "دابا"),
+    "online_min_ago": ("il y a {n} min", "{n} min ago", "من {n} دقيقة"),
+    "online_nobody": ("Personne pour l'instant.", "No one right now.", "ما كاين حتى واحد دابا."),
+
+    # ---- Prévention ----
+    "prev_title": ("Prévention", "Preventive plan", "الصيانة الوقائية"),
+    "prev_week": ("Semaine", "Week", "الأسبوع"),
+    "prev_week_current": ("semaine en cours", "current week", "الأسبوع الحالي"),
+    "prev_week_mark": (" - semaine en cours", " - current week", " - الأسبوع الحالي"),
+    "prev_week_aria": ("Semaine", "Week", "الأسبوع"),
+    "prev_machines": ("{n} machine(s) prévue(s) · par responsable",
+                      "{n} machine(s) planned · by person in charge",
+                      "{n} آلة مبرمجة · حسب المسؤول"),
+    "prev_none": ("Aucune machine prévue cette semaine.",
+                  "No machine planned this week.", "ما كاين حتى آلة مبرمجة هاد الأسبوع."),
+    "prev_count": ("{n} machine(s)", "{n} machine(s)", "{n} آلة"),
+    "prev_no_read": ("Le fichier du planning n'a pas pu être lu.",
+                     "The planning file could not be read.",
+                     "ما قدرتش نقرا ملف البرنامج."),
+    "prev_old_data": ("Les données affichées viennent de la dernière lecture réussie.",
+                      "The data shown comes from the last successful read.",
+                      "البيانات اللي كيبان هي ديال آخر قراءة ناجحة."),
+    "prev_check_file": ("Vérifiez le fichier dans le dossier Drive, puis réessayez.",
+                        "Check the file in the Drive folder, then try again.",
+                        "تحقق من الملف فـ مجلد Drive، ومن بعد عاود."),
+    "prev_note": ("Planning préventif {year} · feuille Sheet1 du fichier Drive",
+                  "Preventive plan {year} · Sheet1 of the Drive file",
+                  "البرنامج الوقائي {year} · ورقة Sheet1 فـ ملف Drive"),
+    "prev_read_at": (" · lu le {when}", " · read on {when}", " · تقرا فـ {when}"),
+    "prev_auto": (" · mise à jour automatique (1 h)", " · updates automatically (1 h)",
+                  " · كيتحدث بوحدو (ساعة)"),
+    "prev_col_no": ("N°", "No.", "رقم"),
+    "prev_col_type": ("Type", "Type", "النوع"),
+    "prev_col_serial": ("N° série", "Serial No.", "الرقم التسلسلي"),
+    "prev_col_freq": ("Fréq.", "Freq.", "التواتر"),
+
+    # ---- Down time ----
+    "dt_title": ("Down time", "Down time", "التوقفات"),
+    "dt_no_data": ("Aucun arrêt à afficher pour le moment.",
+                   "No downtime to show right now.", "ما كاين حتى توقف كيبان دابا."),
+    "dt_no_read": ("Le fichier des arrêts n'a pas pu être lu.",
+                   "The downtime file could not be read.", "ما قدرتش نقرا ملف التوقفات."),
+    "dt_period": ("Période couverte", "Period covered", "المدة"),
+    "dt_days": ("{n} jour(s) de données", "{n} day(s) of data", "{n} يوم من البيانات"),
+    "dt_stops": ("Arrêts", "Stops", "التوقفات"),
+    "dt_machines_down": ("Machines arrêtées", "Machines stopped", "آلات واقفة"),
+    "dt_down_time": ("Temps d'arrêt", "Downtime", "مدة التوقف"),
+    "dt_rate": ("Taux d'arrêt", "Downtime rate", "نسبة التوقف"),
+    "dt_target": ("cible {n}", "target {n}", "الهدف {n}"),
+    "dt_basis": ("Taux = temps d'arrêt ÷ ({machines} machines × {days} jour(s) × "
+                 "{minutes} min) · même base que la feuille result du fichier",
+                 "Rate = downtime ÷ ({machines} machines × {days} day(s) × "
+                 "{minutes} min) · same basis as the file's result sheet",
+                 "النسبة = مدة التوقف ÷ ({machines} آلة × {days} يوم × "
+                 "{minutes} دقيقة) · نفس أساس ورقة result"),
+    "dt_top_machines": ("Machines les plus arrêtées", "Most stopped machines",
+                        "أكثر الآلات توقفا"),
+    "dt_total_time": ("temps d'arrêt total", "total downtime", "مجموع مدة التوقف"),
+    "dt_causes": ("Causes d'arrêt", "Causes of stops", "أسباب التوقف"),
+    "dt_heat": ("Machines × causes", "Machines × causes", "آلات × أسباب"),
+    "dt_minutes": ("minutes d'arrêt", "minutes of downtime", "دقايق التوقف"),
+    "dt_by_hour": ("Par heure", "By hour", "حسب الساعة"),
+    "dt_peak": ("minutes d'arrêt · pic à {hour} h ({peak} min)",
+                "minutes of downtime · peak at {hour}:00 ({peak} min)",
+                "دقايق التوقف · الذروة فـ {hour} ({peak} دقيقة)"),
+    "dt_by_shift": ("Par équipe", "By shift", "حسب الفريق"),
+    "dt_share": ("part du temps d'arrêt", "share of the downtime", "حصة من مدة التوقف"),
+    "dt_monthly": ("Tendance mensuelle", "Monthly trend", "الاتجاه الشهري"),
+    "dt_target_dashed": ("cible {n} en pointillés", "target {n} in dashes",
+                         "الهدف {n} بالنقط"),
+    "dt_plan": ("Plan d'action", "Action plan", "خطة العمل"),
+    "dt_plan_note": ("5 par tableau · ✓ pour enregistrer",
+                     "5 per table · ✓ to save", "5 فـ كل جدول · ✓ للتسجيل"),
+    "dt_note": ("Down time · feuilles data et Sheet2 du fichier Drive",
+                "Down time · data and Sheet2 sheets of the Drive file",
+                "التوقفات · ورقات data و Sheet2 فـ ملف Drive"),
+    "dt_plan_file": (" · plan d'action dans {file}", " · action plan in {file}",
+                     " · خطة العمل فـ {file}"),
+    "dt_stops_n": ("{n} arrêt(s)", "{n} stop(s)", "{n} توقف"),
+    "dt_saved": ("Ligne enregistrée.", "Line saved.", "تسجل السطر."),
+    "dt_not_saved": ("Non enregistré :", "Not saved:", "ما تسجلش:"),
+    "dt_saved_drive": ("Enregistré dans Drive ({file})", "Saved in Drive ({file})",
+                       "تسجل فـ Drive ({file})"),
+    "dt_saved_file": ("Enregistré sur le serveur ({file}) · écriture dans Drive "
+                      "indisponible",
+                      "Saved on the server ({file}) · writing to Drive is unavailable",
+                      "تسجل فـ السيرفر ({file}) · الكتابة فـ Drive ما متوفرةش"),
+    "dt_saved_none": ("Rien d'enregistré pour l'instant", "Nothing saved yet",
+                      "ما تسجل حتى شي حاجة دابا"),
+    "dt_edit_hint": (" · modifiez une ligne puis ✓ pour l'enregistrer",
+                     " · edit a line then ✓ to save it",
+                     " · بدل سطر ومن بعد ✓ باش تسجلو"),
+    "dt_app_share": (" · applicateur renseigné sur {app} des {events} arrêts",
+                     " · applicator filled in on {app} of {events} stops",
+                     " · الأبليكاتور معمور فـ {app} من {events} توقف"),
+    "dt_prio_legend": (" · liseré turquoise = cause prioritaire",
+                       " · turquoise edge = priority cause",
+                       " · الخط الفيروزي = سبب أولوي"),
+    "dt_plan_machines": ("Machines", "Machines", "الآلات"),
+    "dt_plan_machines_note": ("les {n} plus arrêtées", "the {n} most stopped",
+                              "{n} الأكثر توقفا"),
+    "dt_plan_apps": ("Applicateurs", "Applicators", "الأبليكاتورات"),
+    "dt_plan_apps_note": ("les {n} plus arrêtés", "the {n} most stopped",
+                          "{n} الأكثر توقفا"),
+    "dt_print": ("Imprimer / PDF", "Print / PDF", "طبع / PDF"),
+    "dt_no_lines": ("Aucune ligne.", "No line.", "ما كاين حتى سطر."),
+    "dt_col_problem": ("Problème", "Problem", "المشكل"),
+    "dt_col_action": ("Action", "Action", "العملية"),
+    "dt_col_resp": ("Responsable", "Owner", "المسؤول"),
+    "dt_col_due": ("Échéance", "Due", "الأجل"),
+    "dt_col_prog": ("Avancement", "Progress", "التقدم"),
+    "dt_col_eff": ("Efficacité", "Effectiveness", "الفعالية"),
+    "dt_save_line": ("Enregistrer cette ligne", "Save this line", "سجل هاد السطر"),
+    "dt_scroll_hint": ("Glissez le tableau vers la droite pour voir toutes les colonnes.",
+                       "Slide the table to the right to see every column.",
+                       "دوز الجدول على اليمين باش تشوف كل الأعمدة."),
+    "dt_prio": ("Priorité", "Priority", "أولوية"),
+    "dt_prio_one": ("{code} — cette seule cause fait {share} du temps d'arrêt.",
+                    "{code} — this single cause accounts for {share} of the downtime.",
+                    "{code} — هاد السبب وحدو كيدير {share} من مدة التوقف."),
+    "dt_prio_many": ("{names} — ces {n} causes font {share} du temps d'arrêt.",
+                     "{names} — these {n} causes account for {share} of the downtime.",
+                     "{names} — هاد {n} أسباب كيديرو {share} من مدة التوقف."),
+    "support_btn": ("Un problème ?", "A problem?", "مشكل؟"),
+    "support_hours": ("Support de {a} à {b}", "Support from {a} to {b}", "الدعم من {a} حتى {b}"),
+    "staff_search_sep": (" sur ", " of ", " من "),
+    "staff_where_drive": ("fichier <code>{name}</code> dans le dossier du catalogue.",
+                          "file <code>{name}</code> in the catalogue folder.",
+                          "الملف <code>{name}</code> في مجلد الكاتالوج."),
+    "staff_where_file": ("fichier <code>{path}</code> sur le serveur.",
+                         "file <code>{path}</code> on the server.",
+                         "الملف <code>{path}</code> في السيرفر."),
+    "prev_option_mark": (" - semaine en cours", " - current week", " - الأسبوع الحالي"),
+}
+
+
+def t(key: str, **vars: Any) -> str:
+    """ترجمة مفتاح للغة الطلب. أي مفتاح ناقص كيرجع كيفما هو (وبان فـ السجل)."""
+    row = UI_STR.get(key)
+    if not row:
+        log.warning("ترجمة ناقصة: %s", key)
+        return key
+    text = row[WEB_LANGS.index(cur_lang())]
+    if vars:
+        try:
+            text = text.format(**vars)
+        except (KeyError, IndexError, ValueError):
+            pass
+    return text
+
+
+def t_html(key: str, **vars: Any) -> str:
+    return html.escape(t(key, **vars))
+
+
+def ui_i18n_js() -> str:
+    """{key: نص} باللغة الحالية، والفرنسية كتعمر اللي ناقص. كيتصيفط للصفحة."""
+    idx = WEB_LANGS.index(cur_lang())
+    rows = {}
+    for key, row in UI_STR.items():
+        rows[key] = row[idx] or row[0]
+    return json.dumps(rows, ensure_ascii=False, sort_keys=True).replace("<", "\\u003c")
+
+
+# سكريبت صغير فـ <head>: كيحسم الوضع (نهار/ليل) قبل ما يتلون أي شي (بلا فلاش).
+THEME_BOOT_JS = (
+    "(function(){try{"
+    "var m=document.cookie.match(/(?:^|;\\s*)theme=([^;]+)/);"
+    "var p=m?decodeURIComponent(m[1]):'auto';"
+    "if(p!=='light'&&p!=='dark'){p='auto';}"
+    "var dark;"
+    "if(p==='dark'){dark=true;}else if(p==='light'){dark=false;}"
+    "else{var mm=window.matchMedia?window.matchMedia('(prefers-color-scheme: dark)'):null;"
+    "if(mm&&mm.matches){dark=true;}"
+    "else{var h=new Date().getHours();dark=(h>=19||h<7);}}"
+    "var d=document.documentElement;"
+    "d.setAttribute('data-theme',dark?'dark':'light');"
+    "d.setAttribute('data-theme-pref',p);"
+    "var mt=document.querySelector('meta[name=theme-color]');"
+    "if(mt){mt.setAttribute('content',dark?'#0b1220':'#0b1220');}"
+    "}catch(e){}})();"
+)
+
+
+def ui_bar_html() -> str:
+    """مبدل اللغة (FR/EN/AR) + زر الوضع الليلي. كيتستعمل فـ كل الصفحات."""
+    lang = cur_lang()
+    parts = ['<div class="uibar">',
+             '<div class="langseg" role="group" aria-label="' + t_html("lang_label") + '">']
+    for code in WEB_LANGS:
+        on = " on" if code == lang else ""
+        label = {"fr": "FR", "en": "EN", "ar": "AR"}[code]
+        parts.append('<button type="button" class="langbtn' + on + '" data-lang="' + code
+                     + '" aria-pressed="' + ("true" if code == lang else "false")
+                     + '">' + label + '</button>')
+    parts.append('</div>')
+    parts.append('<button type="button" class="themebtn" id="themeBtn" '
+                 'aria-label="' + t_html("theme_label") + '">'
+                 '<span id="themeIcon" aria-hidden="true"></span></button>')
+    parts.append('</div>')
+    return "".join(parts)
+
+
+UI_BAR_CSS = (
+    ".uibar{display:flex;align-items:center;gap:8px;margin:10px 0 0}"
+    ".langseg{display:inline-flex;direction:ltr;border:1px solid #2b4260;"
+    "border-radius:10px;overflow:hidden}"
+    ".langbtn{appearance:none;border:0;background:#132133;color:#cbd5e1;font:inherit;"
+    "font-size:12px;font-weight:800;letter-spacing:.03em;padding:7px 10px;cursor:pointer;"
+    "min-width:38px}"
+    ".langbtn+.langbtn{border-left:1px solid #2b4260}"
+    ".langbtn.on{background:#0e7490;color:#fff}"
+    ".themebtn{appearance:none;border:1px solid #2b4260;border-radius:10px;background:#132133;"
+    "color:#e2e8f0;font:inherit;font-size:14px;line-height:1;padding:0;width:38px;height:34px;"
+    "cursor:pointer;display:grid;place-items:center}"
+    ".themebtn svg{display:block}"
+    ".themebtn:active{background:#1b2c42}"
+)
+
+def ui_bar_js() -> str:
+    """سكريبت المبدل: كيبدل اللغة (ريلود) والوضع (بلا ريلود)."""
+    def _esc(text: str) -> str:
+        return text.replace("\\", "\\\\").replace("'", "\\'")
+
+    return (UI_BAR_JS
+            .replace("__THEME_LIGHT__", _esc(t("theme_light")))
+            .replace("__THEME_DARK__", _esc(t("theme_dark")))
+            .replace("__THEME_AUTO__", _esc(t("theme_auto"))))
+
+
+UI_BAR_JS = r"""
+(function(){
+  var d = document.documentElement;
+  var ICONS = {
+    auto: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="8.2"/><path d="M12 3.8a8.2 8.2 0 0 0 0 16.4z" fill="currentColor" stroke="none"/></svg>',
+    light: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6"/></svg>',
+    dark: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>'
+  };
+  function setCookie(k, v){ document.cookie = k + '=' + v + ';path=/;max-age=31536000;SameSite=Lax'; }
+  function setLang(code){ setCookie('lang', code); location.reload(); }
+  function paintTheme(){
+    var p = d.getAttribute('data-theme-pref') || 'auto';
+    var icon = document.getElementById('themeIcon');
+    if (icon){ icon.innerHTML = ICONS[p] || ICONS.auto; }
+    var b = document.getElementById('themeBtn');
+    if (b){
+      b.setAttribute('data-pref', p);
+      b.title = (p === 'light' ? '__THEME_LIGHT__' : (p === 'dark' ? '__THEME_DARK__' : '__THEME_AUTO__'));
+    }
+  }
+  function apply(pref){
+    d.setAttribute('data-theme-pref', pref);
+    var dark;
+    if (pref === 'dark'){ dark = true; }
+    else if (pref === 'light'){ dark = false; }
+    else {
+      var mm = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+      if (mm && mm.matches){ dark = true; }
+      else { var h = new Date().getHours(); dark = (h >= 19 || h < 7); }
+    }
+    d.setAttribute('data-theme', dark ? 'dark' : 'light');
+    paintTheme();
+  }
+  var bar = document.querySelector('.uibar');
+  if (bar){
+    bar.addEventListener('click', function(ev){
+      var lb = ev.target.closest ? ev.target.closest('[data-lang]') : null;
+      if (lb){ setLang(lb.getAttribute('data-lang')); return; }
+      var tb = ev.target.closest ? ev.target.closest('#themeBtn') : null;
+      if (tb){
+        var p = d.getAttribute('data-theme-pref') || 'auto';
+        var next = (p === 'auto') ? 'light' : ((p === 'light') ? 'dark' : 'auto');
+        setCookie('theme', next);
+        apply(next);
+        return;
+      }
+    });
+  }
+  paintTheme();
+})();
 """
 
 
@@ -2152,10 +2902,11 @@ ICON_SVG = (
 )
 
 CATALOG_HTML = r"""<!DOCTYPE html>
-<html lang="fr" dir="ltr">
+<html lang="__LANG__" dir="__DIR__" data-theme="light">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<script>__THEME_BOOT__</script>
 <title>__NAME__</title>
 <meta name="description" content="__NAME__ — catalogue des machines et des documents">
 <meta name="theme-color" content="#0b1220">
@@ -2241,8 +2992,12 @@ header{
 .phmachines{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px;max-height:216px;overflow:auto}
 .phm{display:inline-flex;align-items:center;gap:6px}
 .phm .n{font-size:10.5px;font-weight:800;color:#0369a1;background:#0ea5e922;border-radius:999px;padding:1px 6px}
-@media (prefers-color-scheme:dark){.phno{background:#1b2637}.phref.ok{background:#052e16;color:#86efac}
- .phref.no{background:#3a2a06;color:#fcd34d}.phref.ty{background:#0f2438;color:#93c5fd}.pherr b{color:#fbbf24}}
+/* dark (v61) */
+html[data-theme="dark"] .phno{background:#1b2637}
+html[data-theme="dark"] .phref.ok{background:#052e16;color:#86efac}
+html[data-theme="dark"] .phref.no{background:#3a2a06;color:#fcd34d}
+html[data-theme="dark"] .phref.ty{background:#0f2438;color:#93c5fd}
+html[data-theme="dark"] .pherr b{color:#fbbf24}
 main{padding:14px 14px 40px; max-width:820px; margin:0 auto}
 h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var(--muted); margin:6px 2px 10px; font-weight:700}
 .grid{display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-bottom:22px}
@@ -2352,18 +3107,18 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .hbtn:active{background:var(--accent-soft)}
 .hbtn[disabled]{opacity:.5}
 .hchip{flex:0 0 auto;font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;background:#f59e0b22;color:#b45309;white-space:nowrap}
-@media (prefers-color-scheme:dark){.hchip{background:#f59e0b26;color:#fbbf24}}
+/* dark (v61) */
+html[data-theme="dark"] .hchip{background:#f59e0b26;color:#fbbf24}
 
 .fcard small{margin-top:4px}
 .crumb{font-size:11.5px; color:var(--muted); margin:0 2px 12px; word-break:break-word}
 .fileshead{margin:18px 2px 8px}
 @media (min-width:620px){ .grid{grid-template-columns:repeat(3,1fr)} }
-@media (prefers-color-scheme:dark){
-  :root{--bg:#0d1420; --card:#141d2b; --ink:#e8eef6; --muted:#93a4b7; --line:#243246; --accent-soft:#0f2b38}
-  .doc:active{background:#1b2637}
-  .ext{background:#1e2a3b; color:#c2ceda}
-  .folder{background:#132230}
-}
+/* dark (v61) */
+html[data-theme="dark"]{--bg:#0d1420; --card:#141d2b; --ink:#e8eef6; --muted:#93a4b7; --line:#243246; --accent-soft:#0f2b38}
+html[data-theme="dark"] .doc:active{background:#1b2637}
+html[data-theme="dark"] .ext{background:#1e2a3b; color:#c2ceda}
+html[data-theme="dark"] .folder{background:#132230}
 /* ---- بحث في الكتالوجات ---- */
 #q::-webkit-search-cancel-button{-webkit-appearance:none;display:none}
 #searchWrap.rtl svg{left:auto;right:13px}
@@ -2407,13 +3162,17 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .nearhead span{display:block;font-weight:700;font-size:12px;margin-top:2px}
 .refbox{background:#fffbeb;border:1px solid #fde68a;border-radius:13px;padding:13px 14px;margin-bottom:10px;font-size:13.5px;line-height:1.65;color:#92400e}
 .refbox b{display:block;font-size:14.5px;margin-bottom:4px}
-@media (prefers-color-scheme:dark){.occchip{background:#7c3aed33;color:#c4b5fd}.pdfchip{background:#e8eef6;color:#0f172a}.refbox{background:#3a2a06;border-color:#5a4109;color:#fcd34d}.cpchip{background:#0f766e33;color:#5eead4}.refok{background:#052e16;border-color:#166534;color:#86efac}}
-@media (prefers-color-scheme:dark){
-  .ssnip{color:#c7d3e1}
-  .ssnip mark{background:#a16207;color:#fff7ed}
-  .aibtn{background:#7c3aed22;color:#c4b5fd}
-  .aibox h3{color:#c4b5fd}
-}
+/* dark (v61) */
+html[data-theme="dark"] .occchip{background:#7c3aed33;color:#c4b5fd}
+html[data-theme="dark"] .pdfchip{background:#e8eef6;color:#0f172a}
+html[data-theme="dark"] .refbox{background:#3a2a06;border-color:#5a4109;color:#fcd34d}
+html[data-theme="dark"] .cpchip{background:#0f766e33;color:#5eead4}
+html[data-theme="dark"] .refok{background:#052e16;border-color:#166534;color:#86efac}
+/* dark (v61) */
+html[data-theme="dark"] .ssnip{color:#c7d3e1}
+html[data-theme="dark"] .ssnip mark{background:#a16207;color:#fff7ed}
+html[data-theme="dark"] .aibtn{background:#7c3aed22;color:#c4b5fd}
+html[data-theme="dark"] .aibox h3{color:#c4b5fd}
 .who{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 0}
 .who .wname{font-size:13px;font-weight:700;color:#e2e8f0}
 .who .wbadge{font-size:10.5px;font-weight:800;border-radius:999px;padding:2px 8px;background:#7c3aed33;color:#c4b5fd}
@@ -2424,7 +3183,9 @@ h2.sec{font-size:13px; text-transform:uppercase; letter-spacing:.09em; color:var
 .supwrap{padding:0 16px}
 .supportbtn{display:inline-flex;align-items:center;gap:7px;margin:6px 0 2px;padding:9px 13px;border-radius:999px;background:#25d36622;color:#0f766e;font-size:13px;font-weight:700;text-decoration:none;border:1px solid #25d36655}
 .supporthours{margin:8px 0 2px;font-size:12px;color:#64748b}
-@media (prefers-color-scheme:dark){.supportbtn{background:#25d36626;color:#86efac;border-color:#25d36655}.supporthours{color:#94a3b8}}
+/* dark (v61) */
+html[data-theme="dark"] .supportbtn{background:#25d36626;color:#86efac;border-color:#25d36655}
+html[data-theme="dark"] .supporthours{color:#94a3b8}
 .warn{margin:0 0 14px;padding:11px 13px;border-radius:10px;background:#fffbeb;color:#92400e;font-size:13px;line-height:1.55;border:1px solid #fde68a}
 .ok2{margin:0 0 14px;padding:9px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:12.5px}
 .ok{margin:0 0 12px;padding:10px 12px;border-radius:10px;background:#f0fdf4;color:#166534;font-size:13.5px;font-weight:600}
@@ -2434,42 +3195,79 @@ button.mini{width:auto;height:36px;margin:0;padding:0 12px;font-size:13px;border
 button.danger{background:#fee2e2;color:#b91c1c}
 .check{display:flex;align-items:center;gap:8px;font-weight:600;margin:14px 0 0}
 .check input{width:auto;height:auto}
-@media (prefers-color-scheme:dark){.ainote{color:#94a3b8}}
-</style>
+/* dark (v61) */
+html[data-theme="dark"] .ainote{color:#94a3b8}
+/* ---- v61: مبدل اللغة (FR/EN/AR) + الوضع الليلي + زر الرجوع واضح ---- */
+html[data-theme="dark"]{
+  --bg:#0d1420; --card:#141d2b; --ink:#e8eef6; --muted:#93a4b7; --line:#243246;
+  --brand:#08101b; --accent:#38bdf8; --accent-soft:#0f2b38;
+}
+html[data-theme="dark"] .phthumb{background:#0f1a28}
+html[data-theme="dark"] .foot{color:#7c8b9c}
+html[data-theme="dark"] .phno{background:#1b2637}
+.backbtn{
+  display:inline-flex; align-items:center; gap:7px; flex:0 0 auto; height:42px; width:auto;
+  padding:0 14px 0 11px; border-radius:11px; border:1px solid #2f4a68;
+  background:#182a3f; color:#fff; font:inherit; font-size:13.5px; font-weight:700;
+  line-height:1; cursor:pointer;
+}
+.backbtn.on{display:inline-flex}
+.backbtn svg{width:19px;height:19px;flex:0 0 19px;display:block}
+.backbtn .backlbl{white-space:nowrap}
+.backbtn:not([disabled]):active{background:#213a56}
+.backbtn[disabled]{opacity:.5;cursor:default}
+@media (max-width:380px){ .backbtn .backlbl{display:none} .backbtn{padding:0 10px} }
+/* عربية: الاتجاه معكوس */
+html[dir="rtl"] .backbtn svg{transform:scaleX(-1)}
+html[dir="rtl"] .backbtn{padding:0 11px 0 14px}
+html[dir="rtl"] .fchev{transform:scaleX(-1)}
+html[dir="rtl"] .cat,html[dir="rtl"] .fcard,html[dir="rtl"] .stockcard,
+html[dir="rtl"] .machine{text-align:right}
+html[dir="rtl"] .search svg{left:auto;right:13px}
+html[dir="rtl"] #clear{right:auto;left:6px}
+html[dir="rtl"] #camBtn{right:auto;left:6px}
+html[dir="rtl"] #searchWrap.cam #q{padding:0 40px 0 76px}
+html[dir="rtl"] #searchWrap.cam #clear{right:auto;left:44px}
+html[dir="rtl"] .phcol{padding-right:0;padding-left:22px}
+html[dir="rtl"] .phx{right:auto;left:4px}
+html[dir="rtl"] .pgchip,html[dir="rtl"] .cpchip,html[dir="rtl"] .occchip{direction:ltr}
+html[dir="rtl"] .term{direction:ltr}
+__UI_BAR_CSS__</style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <button id="back" class="backbtn" type="button" aria-label="Retour">&#8592;</button>
+    <button id="back" class="backbtn" type="button" aria-label="__BACK__" title="__BACK__" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12H5"/><path d="m11 6-6 6 6 6"/></svg><span class="backlbl" id="backLbl">__BACK__</span></button>
     <span class="logo" aria-hidden="true">
       <svg viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h11M4 18h7"/></svg>
     </span>
     <div>
       <h1>__NAME__</h1>
-      <p id="sub">Chargement…</p>
+      <p id="sub">__LOADING__</p>
     </div>
   </div>
 __WHO__
+__UIBAR__
   <div class="search" id="searchWrap">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-    <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="Rechercher…" aria-label="Rechercher">
-    <button id="camBtn" type="button" hidden aria-label="Rechercher avec une photo" title="بحث بالتصويرة">
+    <input id="q" type="search" inputmode="search" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="__SEARCH_PH__" aria-label="__SEARCH_ARIA__">
+    <button id="camBtn" type="button" hidden aria-label="__CAM_ARIA__" title="__CAM_ARIA__">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.5h3l1.4-2h7.2L17 8.5h3a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Z"/><circle cx="12" cy="13" r="3.2"/></svg>
     </button>
     <input id="camFile" type="file" accept="image/*" capture="environment" hidden aria-hidden="true" tabindex="-1">
-    <button id="clear" type="button" aria-label="Effacer">×</button>
+    <button id="clear" type="button" aria-label="__CLEAR_ARIA__">×</button>
   </div>
 </header>
 <main>
-  <h2 class="sec" id="title">Sections</h2>
+  <h2 class="sec" id="title">__SECTIONS__</h2>
   <div class="crumb" id="crumb"></div>
-  <section class="grid" id="folders" aria-label="dossiers"></section>
-  <h2 class="sec fileshead" id="filesTitle" hidden>Fichiers</h2>
+  <section class="grid" id="folders" aria-label="__FOLDERS_ARIA__"></section>
+  <h2 class="sec fileshead" id="filesTitle" hidden>__FILES__</h2>
   <section id="files" aria-live="polite"></section>
 </main>
 <div class="supwrap" id="supportWrap">__SUPPORT__</div>
 <div class="foot">__FOOT__</div>
-<noscript><div class="empty">Activez JavaScript pour voir le catalogue.</div></noscript>
+<noscript><div class="empty">__NOSCRIPT__</div></noscript>
 <script>
 (function(){
   "use strict";
@@ -2487,6 +3285,26 @@ __WHO__
       searchWrap = document.getElementById("searchWrap"),
       camEl = document.getElementById("camBtn"),
       camFileEl = document.getElementById("camFile");
+
+  var LANG = "__LANG__";
+  var I18N = __I18N__;
+  function T(key, vars){
+    var s = (I18N && I18N[key] != null) ? I18N[key] : key;
+    if (vars){
+      for (var k in vars){
+        if (Object.prototype.hasOwnProperty.call(vars, k)){
+          s = s.split("{" + k + "}").join(String(vars[k]));
+        }
+      }
+    }
+    return s;
+  }
+  function TP(key, n){ return T(key + (Number(n) > 1 ? "_many" : "_one"), {n: n}); }
+  function setBack(on){
+    if (!backEl) return;
+    backEl.classList.toggle("on", !!on);
+    backEl.disabled = !on;
+  }
 
   function esc(s){
     return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
@@ -2562,75 +3380,75 @@ __WHO__
       var row = '<a class="doc col" style="background:var(--card);border:1px solid var(--line);border-left:3px solid ' + fc + ';border-radius:12px;margin-bottom:8px" href="' + esc(files[i].url) + '" target="_blank" rel="noopener noreferrer">'
         + '<span class="ext' + extClass(files[i].ext) + '" style="background:' + fc + '1f;color:' + fc + '">' + esc(extLabel(files[i].ext)) + '</span>'
         + '<span class="dtitle">' + esc(files[i].title) + '</span>'
-        + (files[i].hidden ? '<span class="hchip">masqué</span>' : '')
+        + (files[i].hidden ? '<span class="hchip">' + T("hidden_chip") + '</span>' : '')
         + '<span class="go">↗</span></a>';
       if (IS_ADMIN){
         row = '<div class="docwrap' + (files[i].hidden ? ' ishidden' : '') + '">' + row
           + '<button class="hbtn" type="button" data-hide="' + esc(files[i].id) + '" data-name="'
           + esc(files[i].title) + '" data-act="' + (files[i].hidden ? 'show' : 'hide') + '">'
-          + (files[i].hidden ? 'Afficher' : 'Masquer') + '</button></div>';
+          + (files[i].hidden ? T("show") : T("hide")) + '</button></div>';
       }
       docHtml += row;
     }
     filesEl.innerHTML = docHtml;
     filesTitle.hidden = !files.length;
     if (!folders.length && !files.length){
-      var emptyTxt = q ? "Aucun résultat." : "Ce dossier est vide.";
+      var emptyTxt = q ? T("empty_result") : T("empty_folder");
       if (!q && !stack.length && ALLOWED && !cards){
-        emptyTxt = "Aucune section ne vous est ouverte. Demandez à l'administrateur.";
+        emptyTxt = T("no_section");
       }
       filesEl.innerHTML = '<div class="empty">' + emptyTxt + '</div>';
       filesTitle.hidden = true;
     }
 
     var node2 = stack.length ? stack[stack.length - 1] : null;
-    titleEl.textContent = node2 ? node2.name : "Sections";
+    titleEl.textContent = node2 ? node2.name : T("sections");
     titleEl.hidden = false;
     crumbEl.textContent = stack.map(function(s){ return s.name; }).join("  ›  ");
     crumbEl.hidden = !stack.length;
-    backEl.classList.toggle("on", stack.length > 0);
+    setBack(stack.length > 0 || mode !== "browse");
     var nf = (node.folders || []).length, nd = (node.files || []).length;
-    subEl.textContent = nf + " dossier" + (nf > 1 ? "s" : "") + " · " + nd + " fichier" + (nd > 1 ? "s" : "");
-    if (q) subEl.textContent = folders.length + " dossier(s) · " + files.length + " fichier(s)";
+    subEl.textContent = TP("folders", nf) + " \u00b7 " + TP("files", nd);
+    if (q) subEl.textContent = TP("folders", folders.length) + " \u00b7 " + TP("files", files.length);
   }
 
   function sealCardHtml(){
     return '<button class="stockcard" type="button" id="openSeal">'
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>Accessoires seal</b>'
-      + '<small>\u0631\u0642\u0645 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631 \u2192 \u0627\u0644\u0623\u0643\u0633\u0633\u0648\u0627\u0631 (Komax / Schleuniger)</small></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_seal") + '</b>'
+      + '<small>' + T("card_seal_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
   function appCardHtml(){
     return '<button class="stockcard" type="button" id="openApps">'
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4l6 6-9 9H5v-6z"/><path d="M13 5l6 6"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>Applicateur</b>'
-      + '<small>\u0631\u0642\u0645 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631 \u2192 \u0627\u0644\u0642\u0637\u0639 \u0627\u0644\u0644\u064a \u0643\u062a\u062e\u062f\u0645 \u0628\u064a\u0647</small></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_apps") + '</b>'
+      + '<small>' + T("card_apps_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
   function stockCardHtml(){
     return '<button class="stockcard" type="button" id="openStock">'
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l9-4 9 4v8l-9 4-9-4z"/><path d="M3 8l9 4 9-4M12 12v8"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>Gestion de stock</b>'
-      + '<small>\u0627\u0644\u0645\u0631\u062c\u0639\u060c \u0627\u0644\u0648\u0635\u0641\u060c \u0627\u0644\u0628\u0644\u0627\u0635\u0629\u060c \u0627\u0644\u0643\u0645\u064a\u0629</small></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_stock") + '</b>'
+      + '<small>' + T("card_stock_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
   function preventionCardHtml(){
     return '<button class="stockcard" type="button" id="openPrevention">'
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18M8 15h8"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>Prévention</b>'
-      + '<small>الصيانة الوقائية · آلات الأسبوع</small></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_prev") + '</b>'
+      + '<small>' + T("card_prev_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
   function downtimeCardHtml(){
     return '<button class="stockcard" type="button" id="openDowntime">'
       + '<span class="fico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V11M10 20V5M16 20v-6M22 20V9"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>Down time</b>'
-      + '<small>\u062a\u062d\u0644\u064a\u0644 \u0627\u0644\u062a\u0648\u0642\u0641\u0627\u062a \u00b7 \u0627\u0644\u0623\u0633\u0628\u0627\u0628 \u0648\u0627\u0644\u0645\u0639\u062f\u0627\u062a</small></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_dt") + '</b>'
+      + '<small>' + T("card_dt_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
@@ -2641,30 +3459,30 @@ __WHO__
   function openStock(){
     mode = "stock";
     stockLimit = 40;
-    backEl.classList.add("on");
+    setBack(true);
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "\u0627\u0644\u0645\u0631\u062c\u0639 \u0648\u0644\u0627 \u0627\u0644\u0648\u0635\u0641\u2026";
+    qEl.placeholder = T("stock_ph");
     foldersEl.hidden = true; foldersEl.innerHTML = "";
     filesTitle.hidden = true;
     try { history.pushState({s: 1}, "", "#stock"); } catch (e) {}
     setTimeout(function(){ try { qEl.focus(); } catch (e) {} }, 80);
     if (stockRows){ renderStock(); return; }
-    filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
-    subEl.textContent = "\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
+    filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
+    subEl.textContent = T("stock_label");
     fetch("/api/stock", {cache: "no-store"})
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(json){ stockRows = json.rows || []; renderStock(); })
       .catch(function(){
         stockRows = null;
-        filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0645\u062e\u0632\u0648\u0646. \u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">R\u00e9essayer</button></div>';
-        subEl.textContent = "Hors ligne";
+        filesEl.innerHTML = '<div class="empty">' + T("stock_load_err") + '<br><button class="cat" style="margin-top:12px" onclick="location.reload()">' + T("retry") + '</button></div>';
+    subEl.textContent = T("offline");
       });
   }
 
   function closeStock(){
     mode = "browse";
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "Rechercher\u2026";
+    qEl.placeholder = T("search_ph");
     filesTitle.hidden = true;
     foldersEl.hidden = false;
     render();
@@ -2717,7 +3535,7 @@ __WHO__
 
   function loadApps(cb){
     if (appsMap){ cb(); return; }
-    filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
+    filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
     fetch("/api/applicateurs", {cache: "no-store"})
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(json){
@@ -2728,33 +3546,33 @@ __WHO__
       })
       .catch(function(){
         appsMap = null;
-        filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631. \u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.</div>';
+        filesEl.innerHTML = '<div class="empty">' + T("apps_load_err") + '</div>';
       });
   }
 
   function openSeal(){
     mode = "seal";
-    backEl.classList.add("on");
+    setBack(true);
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "\u0631\u0642\u0645 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631\u2026";
+    qEl.placeholder = T("apps_ph");
     foldersEl.hidden = true; foldersEl.innerHTML = "";
     filesTitle.hidden = true;
     try { history.pushState({s: 1}, "", "#seal"); } catch (e) {}
     setTimeout(function(){ try { qEl.focus(); } catch (e) {} }, 80);
     if (sealData){ renderSeal(); return; }
-    filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
+    filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
     fetch("/api/seal", {cache: "no-store"})
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(json){ sealData = json; renderSeal(); })
       .catch(function(){
-        filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u062a\u062d\u0645\u064a\u0644 \u0627\u0644\u0623\u0643\u0633\u0633\u0648\u0627\u0631. \u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.</div>';
+        filesEl.innerHTML = '<div class="empty">' + T("seal_load_err") + '</div>';
       });
   }
 
   function closeSeal(){
     mode = "browse";
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "Rechercher\u2026";
+    qEl.placeholder = T("search_ph");
     filesTitle.hidden = true;
     foldersEl.hidden = false;
     render();
@@ -2778,7 +3596,7 @@ __WHO__
     var title = kind === "komax" ? "Komax" : "Schleuniger";
     var html = '<div class="sealhead"><span class="chip loc">' + title + '</span><b>' + esc(rows[0][0]) + '</b></div>';
     for (var v = 0; v < rows.length; v++){
-      if (rows.length > 1) html += '<div class="ds" style="margin:0 0 8px">\u0646\u0633\u062e\u0629 ' + (v + 1) + '</div>';
+      if (rows.length > 1) html += '<div class="ds" style="margin:0 0 8px">' + T("seal_copy", {n: v + 1}) + '</div>';
       for (var i = 0; i < labels.length; i++){
         var num = rows[v][i + 1] || "";
         if (!num) continue;
@@ -2790,17 +3608,17 @@ __WHO__
   }
 
   function renderSeal(){
-    titleEl.textContent = "Accessoires seal";
+    titleEl.textContent = T("card_seal");
     titleEl.hidden = false;
     crumbEl.hidden = true;
-    if (!sealData){ filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>'; return; }
+    if (!sealData){ filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>'; return; }
     var raw = (qEl.value || "").trim();
     var q = raw.toLowerCase();
     if (!q){
-      filesEl.innerHTML = '<div class="empty">\u0643\u062a\u0628 \u0631\u0642\u0645 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631 (Komax \u0648\u0644\u0627 Schleuniger) \u0648\u0643\u0644\u064a\u0643\u064a \u0639\u0644\u0649 Rechercher.</div>'
-        + '<button class="cat" type="button" style="margin:14px auto 0;display:block" onclick="window.__searchSeal()">Rechercher</button>';
+      filesEl.innerHTML = '<div class="empty">' + T("seal_hint") + '</div>'
+        + '<button class="cat" type="button" style="margin:14px auto 0;display:block" onclick="window.__searchSeal()">' + T("search_btn") + '</button>';
       var kn = (sealData.komax || []).length, sn = (sealData.schleuniger || []).length;
-      subEl.textContent = kn + " Komax \u00b7 " + sn + " Schleuniger";
+    subEl.textContent = T("seal_count", {komax: kn, schleuniger: sn});
       return;
     }
     var html = sealBlock("komax", q) + sealBlock("schleuniger", q);
@@ -2821,23 +3639,23 @@ __WHO__
       }
     }
     if (sug.length){
-      var sh = '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0647\u0627\u0630 \u0627\u0644\u0631\u0642\u0645 \u0628\u0627\u0644\u0636\u0628\u0637. \u0648\u0627\u0634 \u0642\u0635\u062f\u062a \u0648\u0627\u062d\u062f \u0645\u0646 \u0647\u0627\u062f\u0648\u061f</div>';
+      var sh = '<div class="empty">' + T("near_pick") + '</div>';
       for (i = 0; i < sug.length; i++){
         sh += '<button class="cat" type="button" style="margin:8px auto 0;display:block" onclick="window.__pickSeal(\'' + esc(sug[i][0]) + '\')">' + esc(sug[i][0]) + ' \u00b7 ' + (sug[i][1] === "komax" ? "Komax" : "Schleuniger") + '</button>';
       }
       filesEl.innerHTML = sh;
-      subEl.textContent = sug.length + " \u0646\u062a\u064a\u062c\u0629 \u0642\u0631\u064a\u0628\u0629";
+      subEl.textContent = T("apps_near", {n: sug.length});
       return;
     }
-    filesEl.innerHTML = '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0623\u0643\u0633\u0633\u0648\u0627\u0631 \u0644\u0647\u0627\u062f \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631: \u00ab ' + esc(raw) + ' \u00bb</div>';
+    filesEl.innerHTML = '<div class="empty">' + T("seal_notfound", {q: esc(raw)}) + '</div>';
     subEl.textContent = "";
   }
 
   function openApps(){
     mode = "apps";
-    backEl.classList.add("on");
+    setBack(true);
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "\u0631\u0642\u0645 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631\u2026";
+    qEl.placeholder = T("apps_ph");
     foldersEl.hidden = true; foldersEl.innerHTML = "";
     filesTitle.hidden = true;
     try { history.pushState({s: 1}, "", "#applicateur"); } catch (e) {}
@@ -2849,7 +3667,7 @@ __WHO__
   function closeApps(){
     mode = "browse";
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "Rechercher\u2026";
+    qEl.placeholder = T("search_ph");
     filesTitle.hidden = true;
     foldersEl.hidden = false;
     render();
@@ -2860,18 +3678,18 @@ __WHO__
 
   function renderApps(){
     if (!appsMap){
-      filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
+      filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
       return;
     }
-    titleEl.textContent = "Applicateur";
+    titleEl.textContent = T("card_apps");
     titleEl.hidden = false;
     crumbEl.hidden = true;
     var raw = (qEl.value || "").trim();
     var q = raw.toLowerCase();
     if (!q){
-      filesEl.innerHTML = '<div class="empty">\u0643\u062a\u0628 \u0631\u0642\u0645 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631 (\u0645\u062b\u0644\u0627 S14100546.30268) \u0648\u0643\u0644\u064a\u0643\u064a \u0639\u0644\u0649 Rechercher.</div>'
-        + '<button class="cat" type="button" style="margin:14px auto 0;display:block" onclick="window.__searchApps()">Rechercher</button>';
-      subEl.textContent = appsRows ? appsRows.length + " \u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631" : "";
+      filesEl.innerHTML = '<div class="empty">' + T("apps_hint") + '</div>'
+        + '<button class="cat" type="button" style="margin:14px auto 0;display:block" onclick="window.__searchApps()">' + T("search_btn") + '</button>';
+    subEl.textContent = appsRows ? T("apps_count", {n: appsRows.length}) : "";
       return;
     }
     var row = appsMap[q];
@@ -2879,15 +3697,15 @@ __WHO__
       var sug = [], k;
       for (k in appsMap){ if (k.indexOf(q) !== -1){ sug.push(appsMap[k]); if (sug.length >= 15) break; } }
       if (sug.length){
-        var sh = '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0647\u0627\u0630 \u0627\u0644\u0631\u0642\u0645 \u0628\u0627\u0644\u0636\u0628\u0637. \u0648\u0627\u0634 \u0642\u0635\u062f\u062a \u0648\u0627\u062d\u062f \u0645\u0646 \u0647\u0627\u062f\u0648\u061f</div>';
+        var sh = '<div class="empty">' + T("near_pick") + '</div>';
         for (var s = 0; s < sug.length; s++){
           sh += '<button class="cat" type="button" style="margin:8px auto 0;display:block" onclick="window.__pickApp(\'' + esc(sug[s][0]) + '\')">' + esc(sug[s][0]) + ' \u00b7 ' + esc(sug[s][1]) + '</button>';
         }
         filesEl.innerHTML = sh;
-        subEl.textContent = sug.length + " \u0646\u062a\u064a\u062c\u0629 \u0642\u0631\u064a\u0628\u0629";
+      subEl.textContent = T("apps_near", {n: sug.length});
         return;
       }
-      filesEl.innerHTML = '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631: \u00ab ' + esc(raw) + ' \u00bb</div>';
+      filesEl.innerHTML = '<div class="empty">' + T("apps_notfound", {q: esc(raw)}) + '</div>';
       subEl.textContent = "";
       return;
     }
@@ -2907,38 +3725,38 @@ __WHO__
       if (qty !== ""){
         var num = parseInt(String(qty).replace(/[^0-9-]/g, ""), 10);
         chips += isNaN(num) ? '<span class="chip loc">' + esc(qty) + '</span>'
-          : (num > 0 ? '<span class="chip ok">\u0628\u0627\u0642\u064a ' + num + '</span>' : '<span class="chip out">0 \u00b7 \u0645\u0627 \u0643\u0627\u064a\u0646\u0634</span>');
+          : (num > 0 ? '<span class="chip ok">' + T("chip_left", {n: num}) + '</span>' : '<span class="chip out">' + T("chip_none") + '</span>');
       } else if (st){
-        chips += '<span class="chip ok">\u0645\u062a\u0648\u0641\u0631 \u2713</span>';
+        chips += '<span class="chip ok">' + T("chip_available") + '</span>';
       } else {
-        chips += '<span class="chip out">\u0645\u0627 \u0643\u0627\u064a\u0646\u0634 \u0641\u0627\u0644\u0645\u062e\u0632\u0648\u0646</span>';
+        chips += '<span class="chip out">' + T("chip_out") + '</span>';
       }
       if (loc) chips += '<span class="chip loc">' + esc(loc) + '</span>';
-      if (found && found.approx) chips += '<span class="chip loc">\u2248 ' + esc(st[0]) + '</span>';
+      if (found && found.approx) chips += '<span class="chip loc">' + T("chip_approx", {ref: esc(st[0])}) + '</span>';
       html += '<div class="stockrow"><div class="pn">' + esc(ref) + '</div>'
         + '<div class="ds">' + esc(label) + '</div>'
         + '<div class="meta">' + chips + '</div></div>';
     }
-    if (!count) html += '<div class="empty">\u0647\u0627\u062f \u0627\u0644\u0623\u0628\u0644\u064a\u0643\u0627\u062a\u0648\u0631 \u0645\u0627 \u0639\u0646\u062f\u0648 \u062d\u062a\u0649 \u0642\u0637\u0639\u0629 \u0645\u0633\u062c\u0644\u0629.</div>';
+    if (!count) html += '<div class="empty">' + T("apps_noparts") + '</div>';
     filesEl.innerHTML = html;
-    subEl.textContent = count + " \u0642\u0637\u0639\u0629";
+    subEl.textContent = T("parts_count", {n: count});
   }
 
   window.__moreStock = function(){ stockLimit += 80; renderStock(); };
 
   function renderStock(){
     if (!stockRows){
-      filesEl.innerHTML = '<div class="load">\u0627\u0644\u062a\u062d\u0645\u064a\u0644\u2026</div>';
+      filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
       return;
     }
     var raw = (qEl.value || "").trim();
     var qc = compact(raw), qn = norm(raw);
     if (!raw){
-      filesEl.innerHTML = '<div class="empty">\u0643\u062a\u0628 \u0627\u0644\u0645\u0631\u062c\u0639 \u062f\u064a\u0627\u0644 \u0627\u0644\u0642\u0637\u0639\u0629 (\u0645\u062b\u0644\u0627 0037634) \u0648\u0644\u0627 \u0643\u0644\u0645\u0629 \u0645\u0646 \u0627\u0644\u0648\u0635\u0641\u060c \u0648\u0623\u0646\u0627 \u0646\u0642\u0648\u0644 \u0644\u064a\u0643 \u0627\u0644\u0628\u0644\u0627\u0635\u0629 \u0648\u0627\u0644\u0643\u0645\u064a\u0629.</div>';
-      titleEl.textContent = "Gestion de stock";
+      filesEl.innerHTML = '<div class="empty">' + T("stock_hint") + '</div>';
+      titleEl.textContent = T("card_stock");
       titleEl.hidden = false;
       crumbEl.hidden = true;
-      subEl.textContent = stockRows.length + " \u0642\u0637\u0639\u0629 \u0641\u0627\u0644\u0645\u062e\u0632\u0648\u0646";
+      subEl.textContent = T("stock_total", {n: stockRows.length});
       return;
     }
     var hits = [], i, r, shown;
@@ -2953,15 +3771,15 @@ __WHO__
       var qtyRaw = (r[3] == null ? "" : String(r[3]).trim());
       var qchip;
       if (qtyRaw === ""){
-        qchip = '<span class="chip ok">\u0645\u062a\u0648\u0641\u0631 \u2713</span>';
+        qchip = '<span class="chip ok">' + T("chip_available") + '</span>';
       } else {
         var qnum = parseInt(qtyRaw.replace(/[^0-9-]/g, ""), 10);
         if (isNaN(qnum)){
           qchip = '<span class="chip loc">' + esc(qtyRaw) + '</span>';
         } else if (qnum > 0){
-          qchip = '<span class="chip ok">\u0628\u0627\u0642\u064a ' + qnum + '</span>';
+          qchip = '<span class="chip ok">' + T("chip_left", {n: qnum}) + '</span>';
         } else {
-          qchip = '<span class="chip out">0 \u00b7 \u0645\u0627 \u0643\u0627\u064a\u0646\u0634</span>';
+          qchip = '<span class="chip out">' + T("chip_none") + '</span>';
         }
       }
       html += '<div class="stockrow"><div class="pn">' + esc(r[0]) + '</div>'
@@ -2971,24 +3789,24 @@ __WHO__
     }
     if (hits.length > shown.length){
       html += '<button class="cat" type="button" style="margin:14px auto 0;display:block" onclick="window.__moreStock()">'
-        + '\u0632\u064a\u062f \u0627\u0644\u0642\u0637\u0639 (' + (hits.length - shown.length) + ' \u0628\u0627\u0642\u064a\u0646)</button>';
+        + T("stock_more", {n: hits.length - shown.length}) + '</button>';
     }
     if (!raw && !shown.length){
-      filesEl.innerHTML = '<div class="empty">\u0627\u0644\u0645\u062e\u0632\u0648\u0646 \u0641\u0627\u0631\u063a \u062d\u0627\u0644\u064a\u0627.</div>';
+      filesEl.innerHTML = '<div class="empty">' + T("stock_empty") + '</div>';
       return;
     }
     if (raw && !shown.length){
-      filesEl.innerHTML = '<div class="empty">\u0645\u0627 \u0643\u0627\u064a\u0646\u0634 \u0641\u064a \u0627\u0644\u0645\u062e\u0632\u0648\u0646: \u00ab ' + esc(raw) + ' \u00bb</div>';
+      filesEl.innerHTML = '<div class="empty">' + T("stock_notfound", {q: esc(raw)}) + '</div>';
     } else {
       filesEl.innerHTML = html;
     }
-    titleEl.textContent = "Gestion de stock";
+    titleEl.textContent = T("card_stock");
     titleEl.hidden = false;
     crumbEl.hidden = true;
     if (raw){
-      subEl.textContent = hits.length + " \u0646\u062a\u064a\u062c\u0629" + (hits.length > shown.length ? " (\u0646\u0628\u064a\u0646 " + shown.length + ")" : "");
+      subEl.textContent = T("stock_hits", {n: hits.length}) + (hits.length > shown.length ? T("stock_showing", {m: shown.length}) : "");
     } else {
-      subEl.textContent = "\u0643\u0644 \u0627\u0644\u0642\u0637\u0639: " + stockRows.length + " \u00b7 \u0633\u0643\u0631\u0648\u0644\u064a \u0648\u0644\u0627 \u0643\u062a\u0628 \u0644\u0644\u0628\u062d\u062b";
+      subEl.textContent = T("stock_all", {n: stockRows.length});
     }
   }
 
@@ -3004,19 +3822,19 @@ __WHO__
       + '<span class="fico" style="background:#0ea5e922;color:#0ea5e9">'
       + '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">'
       + '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/><path d="M9 11h4M11 9v4"/></svg></span>'
-      + '<span style="flex:1 1 auto"><b>Recherche IA dans les catalogues</b>'
-      + '<small>\u0628\u062d\u062b \u0641\u064a \u0646\u0635 \u062c\u0645\u064a\u0639 \u0627\u0644\u0645\u0644\u0641\u0627\u062a \u2014 \u0645\u0631\u0627\u062c\u0639\u060c \u0622\u0644\u0627\u062a\u060c \u0625\u062c\u0631\u0627\u0621\u0627\u062a</small></span>'
+      + '<span style="flex:1 1 auto"><b>' + T("card_search") + '</b>'
+      + '<small>' + T("card_search_sub") + '</small></span>'
       + '<span class="fchev">\u203a</span></button>';
   }
 
   function openSearch(){
     mode = "search";
-    backEl.classList.add("on");
+    setBack(true);
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "Mot-clé, référence ou question…";
-    qEl.setAttribute("dir", "rtl");
-    qEl.style.textAlign = "right";
-    searchWrap.classList.add("rtl");
+    qEl.placeholder = T("search_mode_ph");
+    if (LANG === "ar"){ qEl.setAttribute("dir", "rtl"); qEl.style.textAlign = "right"; }
+
+    if (LANG === "ar"){ searchWrap.classList.add("rtl"); }
     photoClear();
     foldersEl.hidden = true; foldersEl.innerHTML = "";
     filesTitle.hidden = true;
@@ -3029,7 +3847,7 @@ __WHO__
   function closeSearch(){
     mode = "browse";
     qEl.value = ""; clearEl.classList.remove("on");
-    qEl.placeholder = "Rechercher\u2026";
+    qEl.placeholder = T("search_ph");
     qEl.removeAttribute("dir");
     qEl.style.textAlign = "";
     searchWrap.classList.remove("rtl");
@@ -3064,21 +3882,13 @@ __WHO__
 
   function photoMsg(code){
     var M = {
-      no_key: ["البحث بالتصويرة ما مفعّلش: مفتاح Gemini ناقص فـ السيرفر.", "Recherche photo non configurée (clé Gemini absente)."],
-      timeout: ["الـ IA ما جاوباتش فـ الوقت. عاود المحاولة.", "L'IA n'a pas répondu à temps. Réessayez."],
-      gemini_failed: ["ما قدرتش نقرا التصويرة. عاود، وخلي الكتابة واضحة.", "Impossible de lire la photo. Réessayez."],
-      bad_image: ["هاد الملف ماشي تصويرة (JPEG ولا PNG).", "Ce fichier n'est pas une image (JPEG ou PNG)."],
-      bad_type: ["هاد الملف ماشي تصويرة (JPEG ولا PNG).", "Ce fichier n'est pas une image (JPEG ou PNG)."],
-      too_big: ["التصويرة كبيرة بزاف: أقصى 8 ميغا.", "Photo trop lourde : 8 Mo maximum."],
-      empty: ["التصويرة خاوية. عاود.", "Photo vide. Réessayez."],
-      forbidden: ["ما عندكش صلاحية البحث.", "Recherche non autorisée pour votre compte."],
-      index_missing: ["فهرس البحث ما كاينش فـ السيرفر دابا.", "L'index de recherche n'est pas disponible sur le serveur."],
-      no_refs: ["ما لقيت حتى رقم مقروء فـ التصويرة. قرّب الكاميرا من اللاصقة وعاود.", "Aucune référence lisible sur la photo. Rapprochez-vous de l'étiquette."],
-      machine_unknown: ["ما لقيتش هاد الماكينة فـ الكاتالوج. اختار واحدة من اللائحة.", "Machine introuvable dans le catalogue. Choisissez dans la liste."],
-      no_parts: ["هاد النوع ما لقيتوش فـ صفحات هاد الماكينة.", "Ce type n'apparaît pas dans les pages de cette machine."],
-      network: ["تعذر الاتصال. تحقق من الشبكة وعاود.", "Connexion impossible. Vérifiez le réseau."]
+      no_key: "ph_no_key", timeout: "ph_timeout", gemini_failed: "ph_gemini_failed",
+      bad_image: "ph_bad_image", bad_type: "ph_bad_image", too_big: "ph_too_big",
+      empty: "ph_empty", forbidden: "ph_forbidden", index_missing: "index_missing",
+      no_refs: "ph_no_refs", machine_unknown: "ph_machine_unknown",
+      no_parts: "ph_no_parts", network: "ph_network"
     };
-    return M[code] || ["ما قدرتش نكمل. عاود.", "Une erreur est survenue. Réessayez."];
+    return T(M[code] || "ph_failed");
   }
 
   function photoBoxHtml(){
@@ -3087,13 +3897,11 @@ __WHO__
                 : '<div class="phthumb phno">\ud83d\udcf7</div>';
     h += '<div class="phcol">';
     if (ph.busy){
-      h += '<div class="phst"><span class="spin"></span><b dir="rtl">كنقرا التصويرة\u2026</b>'
-         + '<span class="fr" dir="ltr">Lecture de la photo\u2026</span></div>';
+      h += '<div class="phst"><span class="spin"></span><b>' + T("ph_reading") + '</b></div>';
     } else if (ph.err){
       var e = photoMsg(ph.err);
-      h += '<div class="pherr"><b dir="rtl">' + esc(e[0]) + '</b>'
-         + '<span class="fr" dir="ltr">' + esc(e[1]) + '</span>'
-         + '<button class="chipbtn" type="button" onclick="__photoRetry()">\u0639\u0627\u0648\u062f \ud83d\udcf7</button></div>';
+      h += '<div class="pherr"><b>' + esc(e) + '</b>'
+         + '<button class="chipbtn" type="button" onclick="__photoRetry()">' + T("ph_retry") + '</button></div>';
     } else if (ph.data){
       var d = ph.data, i, chips = "";
       if (d.text) h += '<div class="phtext" dir="auto">' + esc(d.text) + '</div>';
@@ -3108,18 +3916,16 @@ __WHO__
       }
       if (chips) h += '<div class="phchips">' + chips + '</div>';
     }
-    h += '</div><button class="phx" type="button" onclick="__photoClose()" aria-label="Fermer">\u00d7</button></div>';
+    h += '</div><button class="phx" type="button" onclick="__photoClose()" aria-label="' + T("ph_close") + '">×</button></div>';
     return h;
   }
 
   function photoPickHtml(d){
     var lab = (d.type_label && d.type_label[0]) || d.type || "";
-    var h = '<div class="phpick"><b dir="rtl">\u0627\u062e\u062a\u0627\u0631 \u0627\u0644\u0645\u0627\u0643\u064a\u0646\u0629 '
-      + '\u0628\u0627\u0634 \u0646\u0648\u0631\u064a\u0643 \u0642\u0637\u0639 ' + esc(lab) + ' \u0641\u064a\u0647\u0627</b>'
-      + '<span class="fr" dir="ltr">Choisissez la machine : les pi\u00e8ces de ce type dans le catalogue</span>'
+    var h = '<div class="phpick"><b>' + T("ph_pick_type", {type: esc(lab)}) + '</b>'
       + '<div class="phgo"><input id="pmach" type="text" inputmode="search" autocomplete="off" '
-      + 'placeholder="Nom de la machine\u2026" aria-label="Machine">'
-      + '<button class="chipbtn" type="button" onclick="__photoMachineGo()">\u0628\u064a\u0651\u0646</button></div>';
+      + 'placeholder="' + T("ph_machine_ph") + '" aria-label="' + T("ph_machine_ph") + '">'
+      + '<button class="chipbtn" type="button" onclick="__photoMachineGo()">' + T("ph_show") + '</button></div>';
     if (d.machines && d.machines.length){
       h += '<div class="phmachines">';
       for (var i = 0; i < d.machines.length; i++){
@@ -3137,21 +3943,18 @@ __WHO__
     if (d && !ph.busy && !ph.err){
       var lab = (d.type_label && d.type_label[0]) || d.type || "";
       if (d.mode === "ref" && d.results && d.results.length){
-        html += '<div class="refok"><span dir="rtl">\u2713 \u0644\u0642\u064a\u062a \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0641\u064a '
-          + d.count + ' \u0635\u0641\u062d\u0629</span>'
-          + '<span class="fr" dir="ltr">r\u00e9f\u00e9rence trouv\u00e9e dans ' + d.count + ' page(s)</span></div>';
+        html += '<div class="refok"><span>✓ ' + T("ref_ok", {n: d.count}) + '</span></div>';
         html += sresHtml(d.results, (d.found && d.found[0]) || "");
       } else if (d.mode === "type" && d.results && d.results.length){
-        html += '<div class="refok"><span dir="rtl">' + esc(lab) + ' \u0641\u064a ' + esc(d.machine)
-          + ' \u2014 ' + d.count + ' \u0635\u0641\u062d\u0629</span>'
-          + '<span class="fr" dir="ltr">' + d.count + ' page(s) \u00b7 ' + esc(d.machine) + '</span></div>';
+        html += '<div class="refok"><span>✓ ' + T("ph_type_label", {type: esc(lab), count: d.count})
+          + ' · ' + esc(d.machine) + '</span></div>';
         html += sresHtml(d.results, (d.type_label && d.type_label[1]) || "");
       } else if (d.mode === "pick"){
         html += photoPickHtml(d);
       }
       if (d.mode === "ref" && d.missing && d.missing.length){
-        html += '<div class="nearhead" dir="auto">non trouv\u00e9 dans le catalogue'
-          + '<span dir="rtl">\u0645\u0627 \u0644\u0642\u064a\u062a\u0648\u0634: ' + esc(d.missing.join(' \u00b7 ')) + '</span></div>';
+        html += '<div class="nearhead" dir="auto">' + T("near_results") + ' · '
+          + esc(d.missing.join(' · ')) + '</div>';
       }
     }
     html += '</div>';
@@ -3315,14 +4118,14 @@ __WHO__
   }
 
   function searchHintHtml(){
-    return '<div class="srchhint"><b>Recherche IA dans les catalogues</b><br>'
-      + 'Entrez une référence (PNOZ X2.1, 870340046), un nom de machine (Zeta 633) ou un terme technique (hauteur de sertissage). '
-      + 'La recherche ignore les accents et tolère les fautes de frappe.'
+    return '<div class="srchhint"><b>' + T("card_search") + '</b><br>'
+      + T("search_hint")
       + '<div class="chips">'
       + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'hauteur de sertissage\')">hauteur de sertissage</button>'
       + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'courroie\')">courroie</button>'
       + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'Zeta 633\')">Zeta 633</button>'
       + '<button class="chipbtn" type="button" onclick="window.__srchPick(\'PNOZ X2.1\')">PNOZ X2.1</button>'
+      + '</div></div>';
       + '</div></div>';
   }
 
@@ -3331,8 +4134,8 @@ __WHO__
     if (!q || !srch.data || !srch.data.ai) return "";
     if (srch.aiBusy){
       return '<div class="aibox"><h3>' + SPARK + ' IA</h3>'
-        + '<div class="ans" dir="ltr"><span class="spin"></span><span dir="ltr">Recherche IA en cours…</span> <span dir="rtl">كنتقلب بالـ AI…</span></div>'
-        + '<div class="ainote" dir="ltr">Après une longue inactivité, la première réponse peut prendre jusqu\'à une minute.<br><span dir="rtl" style="display:block">إلا كان التطبيق ساكت شي مدة، أول جواب يقدر ياخد دقيقة.</span></div></div>';
+        + '<div class="ans"><span class="spin"></span><span>' + T("ai_busy") + '</span></div>'
+        + '<div class="ainote">' + T("ai_note") + '</div></div>';
     }
     if (srch.ai){
       var srcs = "", i, s;
@@ -3340,31 +4143,31 @@ __WHO__
         s = srch.ai.sources[i];
         srcs += '<a dir="auto" href="' + esc(s.url) + '" target="_blank" rel="noopener noreferrer">[' + (i + 1) + '] ' + esc(s.title) + ' · page ' + esc(s.page) + '</a>';
       }
-      return '<div class="aibox"><h3>' + SPARK + ' Réponse IA</h3>'
-        + (srch.auto ? '<div class="ainote" dir="ltr">Aucun fichier ne correspond à cette recherche : voici la réponse de l\'IA.<br><span dir="rtl" style="display:block">ما لقيتش فـ الملفات، هاد الجواب من الـ AI.</span></div>' : '')
+      return '<div class="aibox"><h3>' + SPARK + ' ' + T("ai_answer") + '</h3>'
+        + (srch.auto ? '<div class="ainote">' + T("ai_auto_note") + '</div>' : '')
         + '<div class="ans" dir="auto">' + highlight(srch.ai.answer, raw) + '</div>'
-        + (srcs ? '<div class="srcs">Sources :' + srcs + '</div>' : '')
+        + (srcs ? '<div class="srcs">' + T("ai_sources") + srcs + '</div>' : '')
         + '</div>';
     }
     if (srch.aiErr){
-      var msg = srch.aiErr === "no_hits"
-        ? "Aucun extrait trouvé dans les catalogues pour cette question."
-        : "Impossible de joindre l'IA. Les résultats restent affichés ci-dessous.";
+      var msg = T(srch.aiErr === "no_hits" ? "ai_no_extract" : "ai_unreachable");
+
+
       return '<div class="aibox"><h3>' + SPARK + ' IA</h3><div class="ans">' + msg + '</div></div>';
     }
     return '<div class="aiwrap"><button class="aibtn" type="button" onclick="window.__askAI()">'
-      + '<span style="display:flex;align-items:center;gap:8px">' + SPARK + "Demander à l'IA</span>"
-      + '<span class="sp">Réponse basée sur ces résultats</span></button></div>';
+      + '<span style="display:flex;align-items:center;gap:8px">' + SPARK + T("ai_ask") + "</span>"
+      + '<span class="sp">' + T("ai_ask_sub") + '</span></button></div>';
   }
 
   function srowHtml(r, raw){
     return '<div class="srow">'
       + '<div class="srowhead">'
       + '<a class="srowtitle" dir="auto" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">' + esc(r.title) + '</a>'
-      + (r.hidden ? '<span class="hchip">masqu\u00e9</span>' : '')
-      + (r.copies > 1 ? '<span class="cpchip">' + esc(r.copies) + ' \u0646\u0633\u062e</span>' : '')
+      + (r.hidden ? '<span class="hchip">' + T("hidden_chip") + '</span>' : '')
+      + (r.copies > 1 ? '<span class="cpchip">' + T("copies_chip", {n: esc(r.copies)}) + '</span>' : '')
       + (r.occ > 1 ? '<span class="occchip">' + esc(r.occ) + '\u00d7</span>' : '')
-      + '<span class="pgchip">\u0635\u0641\u062d\u0629 ' + esc(r.page) + '</span>'
+      + '<span class="pgchip">' + T("page_chip", {n: esc(r.page)}) + '</span>'
       + (r.pdf ? '<a class="pdfchip" href="' + esc(r.pdf) + '" target="_blank" rel="noopener noreferrer">PDF</a>' : '')
       + '</div>'
       + '<a class="srowmain" href="' + esc(r.url) + '" target="_blank" rel="noopener noreferrer">'
@@ -3381,47 +4184,42 @@ __WHO__
 
   function paintSearch(){
     var raw = (qEl.value || "").trim();
-    titleEl.textContent = "Recherche IA dans les catalogues";
+    titleEl.textContent = T("card_search");
     titleEl.hidden = false;
     crumbEl.hidden = true;
     if (ph.busy || ph.err || ph.data){ paintPhoto(); return; }
     if (!raw){ filesEl.innerHTML = searchHintHtml(); subEl.textContent = ""; return; }
     if (!srch.data || srch.data.q !== raw){
-      filesEl.innerHTML = '<div class="load">\u062c\u0627\u0631\u064a \u0627\u0644\u0628\u062d\u062b\u2026</div>';
+      filesEl.innerHTML = '<div class="load">' + T("search_loading") + '</div>';
       subEl.textContent = "";
       return;
     }
     var d = srch.data, i, r;
     if (!d.ready){
-      filesEl.innerHTML = '<div class="empty">\u0641\u0647\u0631\u0633 \u0627\u0644\u0628\u062d\u062b \u063a\u064a\u0631 \u0645\u062a\u0648\u0641\u0631 \u0639\u0644\u0649 \u0627\u0644\u062e\u0627\u062f\u0645 \u062d\u0627\u0644\u064a\u0627.</div>';
+      filesEl.innerHTML = '<div class="empty">' + T("index_missing") + '</div>';
       subEl.textContent = "";
       return;
     }
     var html = '<div class="srch">' + aiPanelHtml();
     if (d.ref_like){
       if (d.ref_match){
-        html += '<div class="refok"><span dir="rtl">\u2713 \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0643\u0627\u064a\u0646 \u0641\u064a '
-          + d.results.length + ' \u0643\u0627\u062a\u0627\u0644\u0648\u062c</span>'
-          + '<span class="fr" dir="ltr">la r\u00e9f\u00e9rence exacte est dans ' + d.results.length + ' catalogue(s)</span></div>';
+        html += '<div class="refok"><span>✓ ' + T("ref_ok", {n: d.results.length}) + '</span></div>';
       } else {
-        html += '<div class="refbox"><b>\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0647\u0627\u062f \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0641\u064a \u0627\u0644\u0643\u0627\u062a\u0627\u0644\u0648\u062c.</b>'
-          + '\u062a\u0623\u0643\u062f \u0645\u0646 \u0627\u0644\u0623\u0631\u0642\u0627\u0645\u060c \u0648\u0625\u0644\u0627 \u0631\u0627\u0647 \u0645\u0627\u0643\u0627\u064a\u0646\u0634 \u0641\u064a \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0627\u0644\u0644\u064a \u0639\u0646\u062f\u0643 \u0635\u0644\u0627\u062d\u064a\u0629 \u0639\u0644\u064a\u0647\u0627.'
-          + '<br>R\u00e9f\u00e9rence \u00ab ' + esc(raw) + ' \u00bb introuvable dans les catalogues.</div>';
+        html += '<div class="refbox"><b>' + T("ref_missing", {q: esc(raw)}) + '</b></div>';
       }
     }
     if (d.results.length){
       html += sresHtml(d.results, raw);
     } else if (!d.ref_like){
-      html += '<div class="empty">\u0645\u0627 \u0644\u0642\u064a\u062a\u0634 \u0648\u0627\u0644\u0648 \u0641\u064a \u0646\u0635 \u0627\u0644\u0643\u062a\u0627\u0644\u0648\u062c\u0627\u062a \u0639\u0644\u0649: \u00ab ' + esc(raw) + ' \u00bb</div>';
+      html += '<div class="empty">' + T("nothing_found", {q: esc(raw)}) + '</div>';
     }
     if (d.near && d.near.length){
-      html += '<div class="nearhead" dir="auto">r\u00e9sultats proches \u2014 la r\u00e9f\u00e9rence exacte n\'est pas dedans'
-        + '<span dir="rtl">\u0646\u062a\u0627\u0626\u062c \u0642\u0631\u064a\u0628\u0629\u060c \u0648\u0644\u0643\u0646 \u0627\u0644\u0631\u064a\u0641\u064a\u0631\u0648\u0646\u0633 \u0645\u0627\u0634\u064a \u0641\u064a\u0647\u0627</span></div>';
+      html += '<div class="nearhead" dir="auto">' + T("near_results") + '</div>';
       html += sresHtml(d.near, raw);
     }
     html += '</div>';
     filesEl.innerHTML = html;
-    subEl.textContent = d.results.length ? (d.count + " \u0646\u062a\u064a\u062c\u0629") : "";
+    subEl.textContent = d.results.length ? T("results_count", {n: d.count}) : "";
   }
 
   function renderSearch(){
@@ -3431,7 +4229,7 @@ __WHO__
     if (raw.length < 2){ paintSearch(); return; }
     var seq = ++srch.seq;
     srch.ai = null; srch.aiErr = ""; srch.aiBusy = false; srch.auto = false;
-    filesEl.innerHTML = '<div class="load">\u062c\u0627\u0631\u064a \u0627\u0644\u0628\u062d\u062b\u2026</div>';
+    filesEl.innerHTML = '<div class="load">' + T("search_loading") + '</div>';
     fetch("/api/search?q=" + encodeURIComponent(raw) + "&limit=30", {cache: "no-store"})
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(j){
@@ -3445,7 +4243,7 @@ __WHO__
       })
       .catch(function(){
         if (seq !== srch.seq) return;
-        filesEl.innerHTML = '<div class="empty">\u062a\u0639\u0630\u0631 \u0627\u0644\u0628\u062d\u062b. \u062a\u062d\u0642\u0642 \u0645\u0646 \u0627\u0644\u0627\u062a\u0635\u0627\u0644 \u0648\u0623\u0639\u062f \u0627\u0644\u0645\u062d\u0627\u0648\u0644\u0629.</div>';
+        filesEl.innerHTML = '<div class="empty">' + T("search_err") + '</div>';
       });
   }
 
@@ -3465,14 +4263,14 @@ __WHO__
   function load(id, cb){
     if (cache[id]){ render(); if (cb) cb(); return; }
     foldersEl.innerHTML = "";
-    filesEl.innerHTML = '<div class="load">Chargement…</div>';
+    filesEl.innerHTML = '<div class="load">' + T("loading") + '</div>';
     filesTitle.hidden = true;
     fetch("/api/list?id=" + encodeURIComponent(id), {cache: "no-store"})
       .then(function(r){ if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
       .then(function(json){ cache[id] = json; render(); if (cb) cb(); })
       .catch(function(){
-        filesEl.innerHTML = '<div class="empty">تعذر تحميل هذا المجلد. تحقق من الاتصال ثم أعد المحاولة. تحقق من الاتصال ثم أعد المحاولة.<br><button class="cat" style="margin-top:12px" onclick="location.reload()">Réessayer</button></div>';
-        subEl.textContent = "Hors ligne";
+        filesEl.innerHTML = '<div class="empty">' + T("folder_load_err") + '<br><button class="cat" style="margin-top:12px" onclick="location.reload()">' + T("retry") + '</button></div>';
+    subEl.textContent = T("offline");
       });
   }
 
@@ -3502,7 +4300,7 @@ __WHO__
         delete cache[currentId()];
         load(currentId());
       })
-      .catch(function(){ hb.disabled = false; hb.textContent = "Erreur"; });
+      .catch(function(){ hb.disabled = false; hb.textContent = T("err_label"); });
   });
 
   foldersEl.addEventListener("click", function(ev){
@@ -3594,6 +4392,7 @@ __WHO__
   }
 })();
 </script>
+<script>__UI_BAR_JS__</script>
 </body>
 </html>
 """
@@ -4543,6 +5342,22 @@ button.danger{background:#fee2e2;color:#b91c1c}
 .seck.all{margin:0 0 8px}
 .teamsearch{margin:0 0 2px}
 .teamsearch input{height:44px;font-size:15px}
+
+/* v61: الوضع الليلي + الاتجاه */
+html[data-theme="dark"]{--bg:#0d1420;--card:#141d2b;--fg:#e8eef6;--muted:#93a4b7;--line:#243246;--brand:#08101b;--accent:#38bdf8}
+html[data-theme="dark"] label,html[data-theme="dark"] .seck{color:#cbd5e1}
+html[data-theme="dark"] input{background:#0f1a28;border-color:#2b3d55;color:#e8eef6}
+html[data-theme="dark"] code{background:#1b2637;color:#e2e8f0}
+html[data-theme="dark"] th,html[data-theme="dark"] td,html[data-theme="dark"] .person{border-color:#243246}
+html[data-theme="dark"] .links a{background:#0e749022;color:#7dd3fc}
+html[data-theme="dark"] .err{background:#3f1414;color:#fca5a5}
+html[data-theme="dark"] .ok,html[data-theme="dark"] .ok2{background:#052e16;color:#86efac}
+html[data-theme="dark"] .warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
+html[data-theme="dark"] button.danger{background:#3f1414;color:#fca5a5}
+html[data-theme="dark"] .card{box-shadow:none;border:1px solid #1f2c3d}
+html[dir="rtl"] th,html[dir="rtl"] td{text-align:right}
+html[dir="rtl"] .badge{margin-left:0;margin-right:6px}
+html[dir="rtl"] .dot{margin-right:0;margin-left:7px}
 .teamcount{font-size:12px;color:var(--muted);margin:7px 2px 0}
 .person[hidden]{display:none!important}
 .hrow{display:flex;align-items:center;gap:10px;border-top:1px solid #e2e8f0;padding:9px 0;font-size:13.5px}
@@ -4659,15 +5474,19 @@ button.danger{background:#fee2e2;color:#b91c1c}
 def _auth_page(title: str, heading: str, sub: str, body: str, support: str = "") -> bytes:
     name = html.escape(str(_WEB_META.get("name") or "Catalogue"))
     page = (
-        "<!DOCTYPE html><html lang=\"fr\" dir=\"ltr\"><head><meta charset=\"utf-8\">"
+        "<!DOCTYPE html><html lang=\"" + cur_lang() + "\" dir=\"" + lang_dir()
+        + "\" data-theme=\"light\"><head><meta charset=\"utf-8\">"
+        "<script>" + THEME_BOOT_JS + "</script>"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
         "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
         "<title>" + html.escape(title) + " · " + name + "</title>"
-        "<style>" + _AUTH_CSS + "</style></head><body>"
-        "<header><h1>" + name + "</h1><p>" + html.escape(heading) + "</p></header>"
+        "<style>" + _AUTH_CSS + UI_BAR_CSS + "</style></head><body>"
+        "<header><h1>" + name + "</h1><p>" + html.escape(heading) + "</p>"
+        + ui_bar_html() + "</header>"
         "<main><div class=\"card\">" + sub + body + "</div>"
         + ("<div class=\"supwrap\">" + support + "</div>" if support else "")
-        + "<p class=\"note\">" + name + " · Accès réservé au personnel</p></main></body></html>"
+        + "<p class=\"note\">" + name + " · " + t_html("staff_only") + "</p></main>"
+        + "<script>" + ui_bar_js() + "</script></body></html>"
     )
     return page.encode("utf-8")
 
@@ -4675,16 +5494,14 @@ def _auth_page(title: str, heading: str, sub: str, body: str, support: str = "")
 def login_page(err: str = "", pre_name: str = "", nxt: str = "/") -> bytes:
     if not auth_enabled():
         body = (
-            "<h2>Connexion non configurée</h2>"
-            "<p class=\"small\">Aucun code n'est défini sur le serveur. "
-            "Ajoutez la variable <code>USERS_JSON</code> (ou <code>ADMIN_CODE</code>) dans Railway, "
-            "puis rechargez cette page.</p>"
+            "<h2>" + t_html("login_not_setup") + "</h2>"
+            "<p class=\"small\">" + t_html("login_not_setup_body") + "</p>"
         )
-        return _auth_page("Connexion", "Connexion", "", body)
+        return _auth_page(t("login_title"), t("login_title"), "", body)
     messages = {
-        "1": "Nom ou code incorrect. Vérifiez auprès de l'administrateur.",
-        "2": "Trop de tentatives. Réessayez dans quelques minutes.",
-        "3": "Session expirée. Reconnectez-vous.",
+        "1": t("login_err1"),
+        "2": t("login_err2"),
+        "3": t("login_err3"),
     }
     alert = ""
     if err and err in messages:
@@ -4694,72 +5511,70 @@ def login_page(err: str = "", pre_name: str = "", nxt: str = "/") -> bytes:
         alert
         + "<form method=\"post\" action=\"/login\" autocomplete=\"on\">"
         "<input type=\"hidden\" name=\"next\" value=\"" + html.escape(safe_next) + "\">"
-        "<label for=\"name\">Nom</label>"
+        "<label for=\"name\">" + t_html("login_name") + "</label>"
         "<input id=\"name\" name=\"name\" type=\"text\" autocomplete=\"username\" "
         "autocapitalize=\"words\" spellcheck=\"false\" required value=\""
         + html.escape(pre_name) + "\">"
-        "<label for=\"code\">Code</label>"
+        "<label for=\"code\">" + t_html("login_code") + "</label>"
         "<input id=\"code\" name=\"code\" type=\"password\" inputmode=\"numeric\" "
         "autocomplete=\"current-password\" pattern=\"[0-9]*\" maxlength=\"12\" required>"
-        "<button type=\"submit\">Entrer</button></form>"
-        "<p class=\"note\">Chaque employé a son nom et son code. "
-        "Demandez-les à l'administrateur.</p>"
+        "<button type=\"submit\">" + t_html("login_enter") + "</button></form>"
+        "<p class=\"note\">" + t_html("login_note") + "</p>"
     )
-    return _auth_page("Connexion", "Connexion", "", body)
+    return _auth_page(t("login_title"), t("login_title"), "", body)
 
 
 def forbidden_page(why: str = "") -> bytes:
     body = (
-        "<h2>Accès refusé</h2><p class=\"small\">"
-        + html.escape(why or "Cette page est réservée à l'administrateur.")
-        + "</p><div class=\"links\"><a href=\"/\">Retour au catalogue</a>"
-        "<a href=\"/logout\">Changer de compte</a></div>"
+        "<h2>" + t_html("denied_title") + "</h2><p class=\"small\">"
+        + html.escape(why or t("denied_admin"))
+        + "</p><div class=\"links\"><a href=\"/\">" + t_html("back_catalogue") + "</a>"
+        "<a href=\"/logout\">" + t_html("switch_account") + "</a></div>"
     )
-    return _auth_page("Accès refusé", "Accès refusé", "", body)
+    return _auth_page(t("denied_title"), t("denied_title"), "", body)
 
 
 def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
     messages = {
-        "added": ("ok", "Personne ajoutée."),
-        "code": ("ok", "Code modifié."),
-        "removed": ("ok", "Personne retirée."),
-        "ename": ("err", "Le nom ne peut pas être vide."),
-        "ecode": ("err", "Le code doit être de 3 à 6 chiffres."),
-        "edupname": ("err", "Ce nom existe déjà."),
-        "edupcode": ("err", "Ce code est déjà utilisé par quelqu'un d'autre."),
-        "enouser": ("err", "Personne trouvée avec ce nom."),
-        "elastadmin": ("err", "Impossible : c'est le dernier administrateur."),
-        "sections": ("ok", "Sections enregistrées."),
-        "hidden": ("ok", "Fichier masqué."),
-        "shown": ("ok", "Fichier affiché à nouveau."),
-        "ebadfile": ("err", "Fichier inconnu."),
+        "added": ("ok", "staff_added"),
+        "code": ("ok", "staff_code_changed"),
+        "removed": ("ok", "staff_removed"),
+        "ename": ("err", "staff_ename"),
+        "ecode": ("err", "staff_ecode"),
+        "edupname": ("err", "staff_edupname"),
+        "edupcode": ("err", "staff_edupcode"),
+        "enouser": ("err", "staff_enouser"),
+        "elastadmin": ("err", "staff_elastadmin"),
+        "sections": ("ok", "staff_sections_ok"),
+        "hidden": ("ok", "staff_hidden"),
+        "shown": ("ok", "staff_shown"),
+        "ebadfile": ("err", "staff_ebadfile"),
     }
     flash = ""
     if msg in messages:
-        kind, text = messages[msg]
-        flash = '<p class="%s">%s</p>' % ("ok" if kind == "ok" else "err", html.escape(text))
+        kind, key = messages[msg]
+        flash = '<p class="%s">%s</p>' % ("ok" if kind == "ok" else "err", html.escape(t(key)))
 
     warn = ""
     err = users_error()
     if err:
         warn = (
-            '<p class="warn"><b>Non enregistré :</b> ' + html.escape(err)
-            + '. Les changements restent en mémoire et seront perdus au redémarrage.<br>'
-            + '<span dir="rtl">ما تسجلش لا فـ Drive لا فـ الملف المحلي: التبديلات كاينين غير فالذاكرة '
-            + 'وغادي يضيعو من بعد إعادة التشغيل.</span></p>'
+            '<p class="warn"><b>' + t_html("staff_not_saved") + '</b> ' + html.escape(err)
+            + ". " + t_html("staff_mem_only") + "</p>"
         )
     elif users_saved():
         if users_source() == "drive":
             where, target = "Drive", USERS_FILE_NAME
         else:
-            where, target = "le fichier local", users_path()
-        warn = ('<p class="ok2">Liste enregistrée dans ' + html.escape(where) + ' : <code>'
-                + html.escape(target) + '</code></p>')
+            where, target = t("staff_local_file"), users_path()
+        warn = ('<p class="ok2">' + t_html("staff_saved_in") + " " + html.escape(where)
+                + ' : <code>' + html.escape(target) + '</code></p>')
 
     sec_rows = section_catalog()
     people = []
     for user in users_list():
-        badge = "<span class=\"badge\">Admin</span>" if user.get("admin") else ""
+        badge = ("<span class=\"badge\">" + t_html("badge_admin") + "</span>"
+                 if user.get("admin") else "")
         uname = html.escape(user["name"])
         people.append(
             '<div class="person" data-q="' + html.escape(user["name"] + " " + str(user["code"])) + '"><div class="pname">' + uname + badge
@@ -4767,69 +5582,78 @@ def staff_page(sess: Dict[str, Any], msg: str = "") -> bytes:
             + '<form method="post" action="/staff/code">'
             + '<input type="hidden" name="name" value="' + uname + '">'
             + '<input class="codeinput" name="code" type="text" inputmode="numeric" '
-            + 'pattern="[0-9]{3,6}" maxlength="6" placeholder="Nouveau code" required>'
-            + '<button class="mini" type="submit">Changer</button></form>'
+            + 'pattern="[0-9]{3,6}" maxlength="6" placeholder="' + t_html("staff_new_code") + '" required>'
+            + '<button class="mini" type="submit">' + t_html("staff_change") + '</button></form>'
             + '<form method="post" action="/staff/remove">'
             + '<input type="hidden" name="name" value="' + uname + '">'
-            + '<button class="mini danger" type="submit">Retirer</button></form>'
+            + '<button class="mini danger" type="submit">' + t_html("staff_remove") + '</button></form>'
             + (
-                '<div class="secform"><div class="seclbl">Sections visibles :</div>'
-                '<p class="small" style="margin:0">Administrateur : voit toutes les sections.</p></div>'
+                '<div class="secform"><div class="seclbl">' + t_html("staff_visible_sections") + '</div>'
+                '<p class="small" style="margin:0">' + t_html("staff_admin_all") + '</p></div>'
                 if user.get("admin") else
                 '<form method="post" action="/staff/sections" class="secform">'
                 '<input type="hidden" name="name" value="' + uname + '">'
                 + sections_boxes(user.get("sections"), sec_rows)
-                + '<button class="mini" type="submit">Enregistrer les sections</button></form>'
+                + '<button class="mini" type="submit">' + t_html("staff_save_sections") + '</button></form>'
             )
             + '</div>'
         )
     n_people = len(users_list())
     if not people:
-        people.append('<p class="small">Aucune personne.</p>')
+        people.append('<p class="small">' + t_html("staff_none") + '</p>')
 
-    src = users_source()
-    src_label = {"drive": "Drive", "file": "fichier local", "USERS_JSON": "USERS_JSON",
-                 "ADMIN_CODE": "ADMIN_CODE", "none": "aucune"}.get(src, src)
+    src_name = users_source()
+    src_label = {"drive": "Drive", "file": t("staff_local_file"), "USERS_JSON": "USERS_JSON",
+                 "ADMIN_CODE": "ADMIN_CODE", "none": "—"}.get(src_name, src_name)
     where_html = (
-        "fichier <code>" + html.escape(USERS_FILE_NAME) + "</code> dans le dossier du catalogue."
-        if src == "drive" else
-        "fichier <code>" + html.escape(users_path()) + "</code> sur le serveur."
+        t("staff_where_drive", name=html.escape(USERS_FILE_NAME))
+        if src_name == "drive" else
+        t("staff_where_file", path=html.escape(users_path()))
     )
+    count_txt = html.escape(str(n_people) + t("staff_search_sep") + str(n_people))
     body = (
         flash + warn
-        + "<h2>Équipe (" + str(n_people) + ")</h2>"
-        + (TEAM_SEARCH_HTML.replace("__N__", str(n_people)) if n_people else "")
+        + "<h2>" + t_html("staff_people", n=n_people) + "</h2>"
+        + (TEAM_SEARCH_HTML.replace("__PH__", t_html("staff_search_ph"))
+           .replace("__ARIA__", t_html("staff_search_aria"))
+           .replace("__COUNT__", count_txt)
+           if n_people else "")
         + '<div id="teamList">' + "".join(people) + '</div>'
-        + ('<p class="small" id="teamEmpty" hidden>Aucun nom ne correspond.</p>' if n_people else "")
-        + (TEAM_SEARCH_JS if n_people else "")
+        + ('<p class="small" id="teamEmpty" hidden>' + t_html("staff_search_none") + '</p>'
+           if n_people else "")
+        + (TEAM_SEARCH_JS.replace("__SEP__", t("staff_search_sep")
+                                  .replace("\\", "\\\\").replace('"', '\\"'))
+           if n_people else "")
         + hidden_block()
-        + "<h2 style=\"margin-top:24px\">Ajouter une personne</h2>"
+        + "<h2 style=\"margin-top:24px\">" + t_html("staff_add_title") + "</h2>"
         + "<form method=\"post\" action=\"/staff/add\" class=\"secform\">"
-        + "<label for=\"nname\">Nom</label>"
+        + "<label for=\"nname\">" + t_html("login_name") + "</label>"
         + "<input id=\"nname\" name=\"name\" type=\"text\" autocapitalize=\"words\" "
         + "spellcheck=\"false\" maxlength=\"40\" required>"
-        + "<label for=\"ncode\">Code (3 à 6 chiffres)</label>"
+        + "<label for=\"ncode\">" + t_html("staff_code_field") + "</label>"
         + "<input id=\"ncode\" name=\"code\" type=\"text\" inputmode=\"numeric\" "
         + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
-        + "<label class=\"check\"><input type=\"checkbox\" name=\"admin\" value=\"1\"> Administrateur</label>"
+        + "<label class=\"check\"><input type=\"checkbox\" name=\"admin\" value=\"1\"> "
+        + t_html("staff_is_admin") + "</label>"
         + sections_boxes(None, sec_rows)
-        + "<button type=\"submit\">Ajouter</button></form>"
-        + "<p class=\"note\">Source : <code>" + html.escape(src_label) + "</code> · "
-        + where_html + " "
-        + "Les codes ne s'affichent que sur cette page.</p>"
-        + "<div class=\"links\"><a href=\"/\">Catalogue</a><a href=\"/online\">En ligne</a>"
-        + "<a href=\"/logout\">Sortir</a></div>"
+        + "<button type=\"submit\">" + t_html("staff_add_btn") + "</button></form>"
+        + "<p class=\"note\">" + t_html("staff_source") + " <code>"
+        + html.escape(str(src_label)) + "</code> · " + where_html + " "
+        + t_html("staff_codes_here") + "</p>"
+        + "<div class=\"links\"><a href=\"/\">" + t_html("nav_catalogue") + "</a>"
+        + "<a href=\"/online\">" + t_html("nav_online") + "</a>"
+        + "<a href=\"/logout\">" + t_html("nav_logout") + "</a></div>"
         + SECTIONS_JS
     )
-    return _auth_page("Équipe", "Équipe", "", body, support_block(sess))
+    return _auth_page(t("staff_title"), t("staff_title"), "", body, support_block(sess))
 
 # v45: خانة البحث فـ راس صفحة Équipe. كتصفي بلا ما تعاود تحمل الصفحة،
 # وكتمس غير العرض: قيم الفورمات (name المخفي) ما كتبدلش.
 TEAM_SEARCH_HTML = """
 <div class="teamsearch">
   <input id="teamq" type="search" inputmode="search" autocomplete="off" autocorrect="off"
-         spellcheck="false" placeholder="Chercher un nom ou un matricule…" aria-label="Chercher une personne">
-  <div class="teamcount" id="teamcount">__N__ sur __N__</div>
+         spellcheck="false" placeholder="__PH__" aria-label="__ARIA__">
+  <div class="teamcount" id="teamcount">__COUNT__</div>
 </div>
 """
 
@@ -4862,7 +5686,7 @@ TEAM_SEARCH_JS = """
       rows[j].hidden = !hit;
       if (hit){ shown++; }
     }
-    count.textContent = shown + " sur " + total;
+    count.textContent = String(shown) + "__SEP__" + String(total);
     if (empty){ empty.hidden = shown !== 0; }
   }
   q.addEventListener("input", apply);
@@ -4921,11 +5745,11 @@ def hidden_block() -> str:
             + '</div><form method="post" action="/staff/hide">'
             + '<input type="hidden" name="id" value="' + fid + '">'
             + '<input type="hidden" name="act" value="show">'
-            + '<button class="mini" type="submit">Afficher</button></form></div>'
+            + '<button class="mini" type="submit">' + t_html("show") + '</button></form></div>'
         )
     return (
-        '<h2 style="margin-top:24px">Fichiers masqués (' + str(len(rows)) + ')</h2>'
-        '<p class="small">Invisibles pour tout le monde sauf vous.</p>'
+        '<h2 style="margin-top:24px">' + t_html("staff_hidden_title", n=len(rows)) + '</h2>'
+        '<p class="small">' + t_html("staff_hidden_note") + '</p>'
         + "".join(items)
     )
 
@@ -4947,9 +5771,10 @@ def sections_boxes(current: Any, rows: List[Tuple[str, str, str]]) -> str:
                          + html.escape(key) + '" checked> ' + html.escape(key) + '</label>')
     all_checked = " checked" if keys is None else ""
     return (
-        '<div class="seclbl">Sections visibles :</div><div class="secgrid">' + "".join(boxes) + '</div>'
+        '<div class="seclbl">' + t_html("staff_visible_sections") + '</div><div class="secgrid">'
+        + "".join(boxes) + '</div>'
         '<label class="seck all"><input type="checkbox" name="all" value="1"' + all_checked
-        + '> Toutes les sections</label>'
+        + '> ' + t_html("staff_all_sections") + '</label>'
     )
 
 
@@ -4958,92 +5783,86 @@ def online_page(sess: Dict[str, Any]) -> bytes:
     rows = []
     for person in people:
         idle = person["idle"]
-        when = "à l'instant" if idle < 60 else ("il y a %d min" % (idle // 60))
-        badge = "<span class=\"badge\">Admin</span>" if person["admin"] else ""
+        when = t("online_just_now") if idle < 60 else t("online_min_ago", n=idle // 60)
+        badge = ("<span class=\"badge\">" + t_html("badge_admin") + "</span>"
+                 if person["admin"] else "")
         rows.append(
             "<tr><td><span class=\"dot\"></span>" + html.escape(person["name"]) + badge + "</td>"
-            "<td class=\"small\">" + when + "</td></tr>"
+            "<td class=\"small\">" + html.escape(when) + "</td></tr>"
         )
     if not rows:
-        rows.append("<tr><td colspan=\"2\" class=\"small\">Personne pour l'instant.</td></tr>")
+        rows.append("<tr><td colspan=\"2\" class=\"small\">" + t_html("online_nobody") + "</td></tr>")
     body = (
         "<meta http-equiv=\"refresh\" content=\"30\">"
-        "<h2>En ligne maintenant (" + str(len(people)) + ")</h2>"
-        "<p class=\"small\">Actifs dans les 10 dernières minutes.</p>"
-        "<table><thead><tr><th>Nom</th><th>Dernière activité</th></tr></thead><tbody>"
-        + "".join(rows)
-        + "</tbody></table>"
-        "<div class=\"links\"><a href=\"/\">Catalogue</a><a href=\"/staff\">Équipe</a>"
-        "<a href=\"/logout\">Sortir</a></div>"
+        "<h2>" + t_html("online_now", n=len(people)) + "</h2>"
+        "<p class=\"small\">" + t_html("online_note") + "</p>"
+        "<table><thead><tr><th>" + t_html("online_name") + "</th><th>" + t_html("online_last")
+        + "</th></tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        "<div class=\"links\"><a href=\"/\">" + t_html("nav_catalogue") + "</a>"
+        "<a href=\"/staff\">" + t_html("nav_staff") + "</a>"
+        "<a href=\"/logout\">" + t_html("nav_logout") + "</a></div>"
     )
-    return _auth_page("En ligne", "En ligne", "", body, support_block(sess))
+    return _auth_page(t("online_title"), t("online_title"), "", body, support_block(sess))
 
 
 def me_page(sess: Dict[str, Any], msg: str = "") -> bytes:
     """v38: صفحة «الكود ديالي»: كل واحد كيبدل الكود ديالو هو."""
     messages = {
-        "code": ("ok", "Code modifié.", "تبدل الكود ديالك."),
-        "ecode": ("err", "Le nouveau code doit être de 3 à 6 chiffres.",
-                  "الكود الجديد خاصو يكون من 3 حتى 6 أرقام."),
-        "ebadcode": ("err", "Le code actuel est incorrect.", "الكود الحالي ماشي هو."),
-        "emismatch": ("err", "Les deux nouveaux codes ne correspondent pas.",
-                      "الكودين الجديدين ما متطابقينش."),
-        "edupcode": ("err", "Ce code est déjà utilisé par quelqu'un d'autre.",
-                     "هاد الكود مستعمل من شي حد آخر."),
-        "enouser": ("err", "Compte introuvable : parlez-en à l'administrateur.",
-                    "ما لقيتش الحساب ديالك: تواصل مع المدير."),
+        "code": ("ok", "me_ok"),
+        "ecode": ("err", "me_ecode"),
+        "ebadcode": ("err", "me_ebadcode"),
+        "emismatch": ("err", "me_emismatch"),
+        "edupcode": ("err", "me_edupcode"),
+        "enouser": ("err", "me_enouser"),
     }
     flash = ""
     if msg in messages:
-        kind, fr, ar = messages[msg]
-        flash = (
-            '<p class="%s">%s<br><span dir="rtl">%s</span></p>'
-            % ("ok" if kind == "ok" else "err", html.escape(fr), html.escape(ar))
-        )
+        kind, key = messages[msg]
+        flash = '<p class="%s">%s</p>' % ("ok" if kind == "ok" else "err", html.escape(t(key)))
     admin_links = (
-        "<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>"
+        "<a href=\"/staff\">" + t_html("nav_staff") + "</a>"
+        "<a href=\"/online\">" + t_html("nav_online") + "</a>"
         if sess.get("admin") else ""
     )
     body = (
         flash
         + "<h2>" + html.escape(str(sess.get("name") or "")) + "</h2>"
-        + "<p class=\"small\">Votre code personnel sert à vous connecter : "
-        + "changez-le ici quand vous voulez.<br>"
-        + "<span dir=\"rtl\">الكود ديالك هو اللي كتدخل بيه للتطبيق: بدلو من هنا وقتما بغيتي.</span></p>"
+        + "<p class=\"small\">" + t_html("me_intro") + "</p>"
         + "<form method=\"post\" action=\"/me/code\" autocomplete=\"off\">"
-        + "<label for=\"cur\">Code actuel</label>"
+        + "<label for=\"cur\">" + t_html("me_current") + "</label>"
         + "<input id=\"cur\" name=\"current\" type=\"password\" inputmode=\"numeric\" "
-        + "autocomplete=\"current-password\" maxlength=\"12\" required>"
-        + "<label for=\"new1\">Nouveau code (3 à 6 chiffres)</label>"
+        "autocomplete=\"current-password\" maxlength=\"12\" required>"
+        + "<label for=\"new1\">" + t_html("me_new") + "</label>"
         + "<input id=\"new1\" name=\"new1\" type=\"password\" inputmode=\"numeric\" "
-        + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
-        + "<label for=\"new2\">Confirmer le nouveau code</label>"
+        "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
+        + "<label for=\"new2\">" + t_html("me_confirm") + "</label>"
         + "<input id=\"new2\" name=\"new2\" type=\"password\" inputmode=\"numeric\" "
-        + "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
-        + "<button type=\"submit\">Changer le code</button></form>"
-        + "<p class=\"note\">Après le changement, connectez-vous avec le nouveau code.<br>"
-        + "<span dir=\"rtl\">من بعد التبديل، الدخول كيولي بالكود الجديد.</span></p>"
-        + "<div class=\"links\"><a href=\"/\">Catalogue</a>" + admin_links
-        + "<a href=\"/logout\">Sortir</a></div>"
+        "pattern=\"[0-9]{3,6}\" maxlength=\"6\" required>"
+        + "<button type=\"submit\">" + t_html("me_submit") + "</button></form>"
+        + "<p class=\"note\">" + t_html("me_after") + "</p>"
+        + "<div class=\"links\"><a href=\"/\">" + t_html("nav_catalogue") + "</a>" + admin_links
+        + "<a href=\"/logout\">" + t_html("nav_logout") + "</a></div>"
     )
-    return _auth_page("Changer le code", "Changer le code", "", body, support_block(sess))
+    return _auth_page(t("me_title"), t("me_title"), "", body, support_block(sess))
 
 
 def who_chip(sess: Optional[Dict[str, Any]]) -> str:
     """شريط صغير في رأس الصفحة: الاسم، وصفة المدير، وروابط الخروج."""
     if not sess:
         return ""
-    badge = "<span class=\"wbadge\">Admin</span>" if sess.get("admin") else ""
-    links = "<a href=\"/me\">Changer le code</a><a href=\"/logout\">Sortir</a>"
+    badge = ("<span class=\"wbadge\">" + t_html("badge_admin") + "</span>"
+             if sess.get("admin") else "")
+    links = ("<a href=\"/me\">" + t_html("nav_me") + "</a>"
+             "<a href=\"/logout\">" + t_html("nav_logout") + "</a>")
     if sess.get("admin"):
-        links = ("<a href=\"/staff\">Équipe</a>"
-                 "<a href=\"/online\">En ligne</a>") + links
+        links = ("<a href=\"/staff\">" + t_html("nav_staff") + "</a>"
+                 "<a href=\"/online\">" + t_html("nav_online") + "</a>") + links
     # v53: رابط Down time للي عندو القسم (المدير دائما).
     if can_use(sess, SEC_DT):
-        links = "<a href=\"/downtime\">Down time</a>" + links
+        links = "<a href=\"/downtime\">" + t_html("nav_downtime") + "</a>" + links
     # v50: رابط Prévention للي عندو القسم (المدير دائما).
     if can_use(sess, SEC_PREV):
-        links = "<a href=\"/prevention\">Prévention</a>" + links
+        links = "<a href=\"/prevention\">" + t_html("nav_prevention") + "</a>" + links
     return (
         "<div class=\"who\"><span class=\"wname\">" + html.escape(sess["name"]) + "</span>"
         + badge + links + "</div>"
@@ -5135,8 +5954,10 @@ def support_link(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
 def support_hours_html() -> str:
     _, start, end, _ = support_window()
     return (
-        '<div class="supporthours" dir="ltr">Support de ' + _hours_fr(start, end)
-        + ' · <span dir="rtl">الدعم من ' + _hours_ar(start, end) + "</span></div>"
+        '<div class="supporthours">'
+        + t_html("support_hours", a="%02d:%02d" % (start // 60, start % 60),
+                 b="%02d:%02d" % (end // 60, end % 60))
+        + "</div>"
     )
 
 
@@ -5148,7 +5969,8 @@ def support_block(sess: Optional[Dict[str, Any]], path: str = "/") -> str:
     return (
         '<a class="supportbtn" id="supportBtn" href="' + html.escape(url, quote=True) + '" '
         'target="_blank" rel="noopener noreferrer">'
-        '<span aria-hidden="true" style="display:flex"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.9 9.9 0 0 1-3.9-.8L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg></span> Un problème ? · <span dir="rtl">مشكل؟</span></a>'
+        '<span aria-hidden="true" style="display:flex"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11.5a8.4 8.4 0 0 1-9 8.4 9.9 9.9 0 0 1-3.9-.8L3 21l1.9-4.6A8.4 8.4 0 0 1 12 3.1a8.4 8.4 0 0 1 9 8.4z"/></svg></span> '
+        + t_html("support_btn") + '</a>'
     )
 
 
@@ -5183,6 +6005,20 @@ PLAN_YELLOW = "FFFFFF00"
 PLAN_GREEN = "FF92D050"
 PLAN_MONTHS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
                "août", "septembre", "octobre", "novembre", "décembre"]
+# v61: نفس الشهور بالإنجليزية والعربية (الصفحة كتتبع لغة الواجهة، وتلغرام كيبقى فرنسي).
+PLAN_MONTHS_EN = ["January", "February", "March", "April", "May", "June", "July",
+                  "August", "September", "October", "November", "December"]
+PLAN_MONTHS_AR = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو",
+                  "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"]
+
+
+def plan_months() -> List[str]:
+    lang = cur_lang()
+    if lang == "en":
+        return PLAN_MONTHS_EN
+    if lang == "ar":
+        return PLAN_MONTHS_AR
+    return PLAN_MONTHS
 _PLAN_LOCK = threading.Lock()
 _PLAN_CACHE: Dict[str, Any] = {"at": 0.0, "model": None, "error": ""}
 
@@ -5482,10 +6318,11 @@ def plan_week_range(week: str, year: int) -> str:
         start, end = plan_week_days(week, year)
     except Exception:  # noqa: BLE001
         return ""
+    months = plan_months()
     if start.month == end.month:
-        return "%d - %d %s %d" % (start.day, end.day, PLAN_MONTHS[start.month - 1], start.year)
-    return "%d %s - %d %s %d" % (start.day, PLAN_MONTHS[start.month - 1],
-                                 end.day, PLAN_MONTHS[end.month - 1], end.year)
+        return "%d - %d %s %d" % (start.day, end.day, months[start.month - 1], start.year)
+    return "%d %s - %d %s %d" % (start.day, months[start.month - 1],
+                                 end.day, months[end.month - 1], end.year)
 
 
 
@@ -5503,7 +6340,9 @@ def _plan_table(machines: List[Dict[str, Any]]) -> str:
         '<div class="pvscroll"><table class="pvtable">'
         '<colgroup><col style="width:20%"><col style="width:32%"><col style="width:26%">'
         '<col style="width:22%"></colgroup>'
-        "<thead><tr><th>N°</th><th>Type</th><th>N° série</th><th>Fréq.</th>"
+        "<thead><tr><th>" + t_html("prev_col_no") + "</th><th>" + t_html("prev_col_type")
+        + "</th><th>" + t_html("prev_col_serial") + "</th><th>" + t_html("prev_col_freq")
+        + "</th>"
         "</tr></thead><tbody>"
         + "".join(_plan_machine_cells(m) for m in machines)
         + "</tbody></table></div>"
@@ -5573,7 +6412,7 @@ def prevention_page(sess: Dict[str, Any], week: str = "") -> bytes:
 
     options = []
     for item in PLAN_WEEKS:
-        mark = " - semaine en cours" if item == current else ""
+        mark = t("prev_option_mark") if item == current else ""
         selected = " selected" if item == week else ""
         options.append('<option value="' + item + '"' + selected + ">" + item + " - "
                        + plan_week_range(item, year) + mark + "</option>")
@@ -5581,7 +6420,8 @@ def prevention_page(sess: Dict[str, Any], week: str = "") -> bytes:
                  if prev_week else '<a class="off">‹</a>')
     next_link = ('<a href="/prevention?w=' + next_week + '">›</a>'
                  if next_week else '<a class="off">›</a>')
-    now_chip = '<span class="pvnow">semaine en cours</span>' if week == current else ""
+    now_chip = ('<span class="pvnow">' + t_html("prev_week_current") + "</span>"
+                if week == current else "")
     span = plan_week_range(week, year)
     try:
         num = str(int(week[1:]))
@@ -5592,46 +6432,43 @@ def prevention_page(sess: Dict[str, Any], week: str = "") -> bytes:
     for name, machines in groups:
         blocks.append(
             '<h3 class="pvtech">' + html.escape(name)
-            + '<span class="pvcount">' + str(len(machines)) + " machine"
-            + ("s" if len(machines) != 1 else "") + "</span></h3>"
+            + '<span class="pvcount">' + t_html("prev_count", n=len(machines)) + "</span></h3>"
             + _plan_table(machines)
         )
     if not blocks:
-        blocks.append('<p class="small">Aucune machine prévue cette semaine.</p>')
+        blocks.append('<p class="small">' + t_html("prev_none") + '</p>')
 
     when = ""
     if model.get("built"):
         when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(model["built"])))
     warn = ""
     if model.get("error"):
-        # التفاصيل التقنية (الاستثناء، الرابط، كود HTTP) كتبقى فـ السجل وحدو - الصفحة كتعطي جملة وحدة.
-        # إلا كانت آخر قراءة ناجحة محفوظة، البيانات اللي كيبان هي ديالها؛ إلا لا، الصفحة خاوية.
         has_data = bool(model.get("built")) or bool(model.get("yellow")) or bool(model.get("green"))
-        warn = ('<p class="warn"><b>Le fichier du planning n\'a pas pu être lu.</b><br>'
-                + ("Les données affichées viennent de la dernière lecture réussie.</p>"
-                   if has_data else
-                   "Vérifiez le fichier dans le dossier Drive, puis réessayez.</p>"))
+        warn = ('<p class="warn"><b>' + t_html("prev_no_read") + '</b><br>'
+                + (t_html("prev_old_data") if has_data else t_html("prev_check_file")) + "</p>")
 
     body = (
         warn
         + '<form class="pvweek" method="get" action="/prevention">'
         + prev_link
-        + '<select name="w" aria-label="Semaine" onchange="this.form.submit()">'
+        + '<select name="w" aria-label="' + t_html("prev_week_aria")
+        + '" onchange="this.form.submit()">'
         + "".join(options) + "</select>"
         + next_link
         + '<button class="mini" type="submit">OK</button></form>'
-        + "<h2>Semaine " + html.escape(num) + " · " + html.escape(span) + now_chip + "</h2>"
-        + '<p class="small">' + str(total) + " machine" + ("s" if total != 1 else "")
-        + " prévue" + ("s" if total != 1 else "") + " · par responsable</p>"
+        + "<h2>" + t_html("prev_week") + " " + html.escape(num) + " · " + html.escape(span)
+        + now_chip + "</h2>"
+        + '<p class="small">' + t_html("prev_machines", n=total) + "</p>"
         + "".join(blocks)
-        + '<p class="note">Planning préventif ' + str(year) + " · feuille Sheet1 du fichier Drive"
-        + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
-        + '<div class="links"><a href="/">Catalogue</a>'
-        + ("<a href=\"/staff\">Équipe</a><a href=\"/online\">En ligne</a>"
+        + '<p class="note">' + t_html("prev_note", year=year)
+        + (t_html("prev_read_at", when=when) if when else "") + t_html("prev_auto") + "</p>"
+        + '<div class="links"><a href="/">' + t_html("nav_catalogue") + "</a>"
+        + ("<a href=\"/staff\">" + t_html("nav_staff") + "</a><a href=\"/online\">"
+           + t_html("nav_online") + "</a>"
            if sess.get("admin") else "")
-        + "<a href=\"/logout\">Sortir</a></div>"
+        + "<a href=\"/logout\">" + t_html("nav_logout") + "</a></div>"
     )
-    return _auth_page("Prévention", "Prévention", "", body, support_block(sess))
+    return _auth_page(t("prev_title"), t("prev_title"), "", body, support_block(sess))
 
 def plan_telegram_text(model: Dict[str, Any], week: str) -> str:
     """جواب تلغرام: الأسبوع + التواريخ، ثم آلات كل مسؤول (الأصفر أولا ثم الأخضر)."""
@@ -6272,12 +7109,12 @@ def _dt_priorities_html(model: Dict[str, Any]) -> str:
         return ""
     share = _dt_pct(float(prio.get("share") or 0.0), 1)
     if len(codes) == 1:
-        text = ("<b>Priorité</b>" + html.escape(codes[0])
-                + " — cette seule cause fait " + share + " du temps d'arrêt.")
+        text = ("<b>" + t_html("dt_prio") + "</b> "
+                + t_html("dt_prio_one", code=codes[0], share=share))
     else:
-        names = ", ".join(html.escape(code) for code in codes[:-1]) + " et " + html.escape(codes[-1])
-        text = ("<b>Priorité</b>" + names + " — ces " + str(len(codes))
-                + " causes font " + share + " du temps d'arrêt.")
+        names = ", ".join(html.escape(code) for code in codes[:-1]) + " & " + html.escape(codes[-1])
+        text = ("<b>" + t_html("dt_prio") + "</b> "
+                + t("dt_prio_many", names=names, n=len(codes), share=share))
     return '<p class="dtprio">' + text + "</p>"
 
 
@@ -6613,7 +7450,7 @@ def _dt_plan_table(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
     """جدول حقيقي (5 سطور) بنفس أعمدة Sheet9. كل سطر عندو فورم بوحدو (form= على الحقول)
     باش السطر يتسجل وحدو بلا ما يمس سطور آخرين."""
     if not rows:
-        return '<p class="small">Aucune ligne.</p>'
+        return '<p class="small">' + t_html("dt_no_lines") + '</p>'
     stored_all = (doc.get("apps") if kind == "a" else doc.get("machines")) or {}
     forms: List[str] = []
     body: List[str] = []
@@ -6639,33 +7476,40 @@ def _dt_plan_table(rows: List[Dict[str, Any]], kind: str, doc: Dict[str, Any],
             "<tr" + cls + ">"
             + '<td class="k"><b>' + html.escape(key) + "</b><i>"
             + _dt_hm(float(row.get("min") or 0.0)) + " · "
-            + _dt_plural(int(row.get("stops") or 0), "arrêt") + "</i></td>"
+            + t_html("dt_stops_n", n=int(row.get("stops") or 0)) + "</i></td>"
             + '<td class="pr"><em>' + html.escape(str(row.get("cause_code") or "-")) + "</em>"
             + html.escape(str(row.get("cause_full") or "")) + "</td>"
             + '<td class="ac">' + html.escape(str(row.get("action") or "—")) + "</td>"
             + '<td class="rs"><input form="' + form_id + '" type="text" name="resp" maxlength="40" value="'
-            + html.escape(str(stored.get("resp") or "")) + '" placeholder="—" aria-label="Responsable"></td>'
+            + html.escape(str(stored.get("resp") or "")) + '" placeholder="—" aria-label="'
+            + t_html("dt_col_resp") + '"></td>'
             + '<td class="du"><input form="' + form_id + '" type="text" name="due" maxlength="16" value="'
-            + html.escape(str(stored.get("due") or "")) + '" placeholder="W41" aria-label="Échéance"></td>'
+            + html.escape(str(stored.get("due") or "")) + '" placeholder="W41" aria-label="'
+            + t_html("dt_col_due") + '"></td>'
             + '<td class="av"><select form="' + form_id + '" name="prog" class="'
-            + DT_PLAN_PROG_CLASS.get(prog, "p0") + '" aria-label="Avancement">'
+            + DT_PLAN_PROG_CLASS.get(prog, "p0") + '" aria-label="'
+            + t_html("dt_col_prog") + '">'
             + "".join(options) + "</select></td>"
             + '<td class="ef"><input form="' + form_id + '" type="text" name="eff" maxlength="28" value="'
-            + html.escape(str(stored.get("eff") or "")) + '" placeholder="—" aria-label="Efficacité"></td>'
+            + html.escape(str(stored.get("eff") or "")) + '" placeholder="—" aria-label="'
+            + t_html("dt_col_eff") + '"></td>'
             + '<td class="sv"><button form="' + form_id + '" class="dtpsave" type="submit"'
-            + ' title="Enregistrer cette ligne" aria-label="Enregistrer '
-            + html.escape(key) + '">\u2713</button></td>'
+            + ' title="' + t_html("dt_save_line") + '" aria-label="' + t_html("dt_save_line")
+            + ' ' + html.escape(key) + '">\u2713</button></td>'
             + "</tr>"
         )
     head = ('<thead><tr><th class="k">' + html.escape(first) + "</th>"
-            '<th class="pr">Problème</th><th class="ac">Action</th>'
-            '<th class="rs">Responsable</th><th class="du">Échéance</th>'
-            '<th class="av">Avancement</th><th class="ef">Efficacité</th>'
+            '<th class="pr">' + t_html("dt_col_problem") + "</th>"
+            '<th class="ac">' + t_html("dt_col_action") + "</th>"
+            '<th class="rs">' + t_html("dt_col_resp") + "</th>"
+            '<th class="du">' + t_html("dt_col_due") + "</th>"
+            '<th class="av">' + t_html("dt_col_prog") + "</th>"
+            '<th class="ef">' + t_html("dt_col_eff") + "</th>"
             '<th class="sv"></th></tr></thead>')
     return ("".join(forms)
             + '<div class="dtptblwrap"><table class="dtptbl">' + head
             + "<tbody>" + "".join(body) + "</tbody></table></div>"
-            + '<p class="dtpscroll">Glissez le tableau vers la droite pour voir toutes les colonnes.</p>')
+            + '<p class="dtpscroll">' + t_html("dt_scroll_hint") + "</p>")
 
 
 def _dt_plan_html(model: Dict[str, Any], msg: str = "", tab: str = "") -> str:
@@ -6682,36 +7526,37 @@ def _dt_plan_html(model: Dict[str, Any], msg: str = "", tab: str = "") -> str:
     app_events = int(plan.get("app_events") or 0)
     flash = ""
     if msg == "ok":
-        flash = '<p class="dtpflash ok">Ligne enregistrée.</p>'
+        flash = '<p class="dtpflash ok">' + t_html("dt_saved") + '</p>'
     elif msg:
-        flash = '<p class="dtpflash bad">Non enregistré : ' + html.escape(str(msg)[:140]) + "</p>"
+        flash = ('<p class="dtpflash bad">' + t_html("dt_not_saved") + " "
+                 + html.escape(str(msg)[:140]) + "</p>")
     if source == "drive":
-        where = "Enregistré dans Drive (" + html.escape(DT_PLAN_FILE) + ")"
+        where = t("dt_saved_drive", file=DT_PLAN_FILE)
     elif source == "file":
-        where = ("Enregistré sur le serveur (" + html.escape(DT_PLAN_FILE)
-                 + ") · écriture dans Drive indisponible")
+        where = t("dt_saved_file", file=DT_PLAN_FILE)
     else:
-        where = "Rien d'enregistré pour l'instant"
-    note = where + " · modifiez une ligne puis ✓ pour l'enregistrer"
+        where = t("dt_saved_none")
+    note = where + t("dt_edit_hint")
     if events:
-        note += (" · applicateur renseigné sur " + str(app_events) + " des " + str(events) + " arrêts")
+        note += t("dt_app_share", app=app_events, events=events)
     if any(str(row.get("cause_code") or "") in prio for row in machines + apps):
-        note += " · liseré turquoise = cause prioritaire"
+        note += t("dt_prio_legend")
     blocks = []
     if machines:
-        blocks.append('<h3 class="dtph">Machines<i>les ' + str(len(machines))
-                      + " plus arrêtées</i></h3>"
-                      + _dt_plan_table(machines, "m", doc, prio, "Machine"))
+        blocks.append('<h3 class="dtph">' + t_html("dt_plan_machines") + "<i>"
+                      + t_html("dt_plan_machines_note", n=len(machines)) + "</i></h3>"
+                      + _dt_plan_table(machines, "m", doc, prio, t("dt_plan_machines")))
     if apps:
-        blocks.append('<h3 class="dtph">Applicateurs<i>les ' + str(len(apps))
-                      + " plus arrêtés</i></h3>"
-                      + _dt_plan_table(apps, "a", doc, prio, "Applicateur"))
+        blocks.append('<h3 class="dtph">' + t_html("dt_plan_apps") + "<i>"
+                      + t_html("dt_plan_apps_note", n=len(apps)) + "</i></h3>"
+                      + _dt_plan_table(apps, "a", doc, prio, t("dt_plan_apps")))
     return (
         flash
         + '<div class="dtpl">'
         + "".join(blocks)
         + '<p class="dtpnote">' + note + "</p>"
-        + '<a class="dtplink" href="/downtime/plan" target="_blank" rel="noopener">Imprimer / PDF</a>'
+        + '<a class="dtplink" href="/downtime/plan" target="_blank" rel="noopener">'
+        + t_html("dt_print") + "</a>"
         + "</div>"
     )
 
@@ -6831,36 +7676,38 @@ def downtime_page(sess: Dict[str, Any], msg: str = "", tab: str = "") -> bytes:
         when = time.strftime("%d/%m/%Y %H:%M", time.localtime(float(model["built"])))
     warn = ""
     if model.get("error"):
-        warn = ('<p class="warn"><b>Le fichier des arrêts n\'a pas pu être lu.</b><br>'
-                + ("Les données affichées viennent de la dernière lecture réussie.</p>"
-                   if model.get("built") else
-                   "Vérifiez le fichier dans le dossier Drive, puis réessayez.</p>"))
+        warn = ('<p class="warn"><b>' + t_html("dt_no_read") + '</b><br>'
+                + (t_html("prev_old_data") if model.get("built") else t_html("prev_check_file"))
+                + "</p>")
 
-    links = ('<div class="links"><a href="/">Catalogue</a>'
-             + ('<a href="/staff">Équipe</a><a href="/online">En ligne</a>'
+    links = ('<div class="links"><a href="/">' + t_html("nav_catalogue") + "</a>"
+             + ('<a href="/staff">' + t_html("nav_staff") + '</a><a href="/online">'
+                + t_html("nav_online") + "</a>"
                 if sess.get("admin") else "")
-             + ('<a href="/prevention">Prévention</a>' if can_use(sess, SEC_PREV) else "")
-             + '<a href="/logout">Sortir</a></div>')
+             + ('<a href="/prevention">' + t_html("nav_prevention") + "</a>"
+                if can_use(sess, SEC_PREV) else "")
+             + '<a href="/logout">' + t_html("nav_logout") + "</a></div>")
 
     if not events or start is None or end is None:
         body = (warn
-                + '<p class="small">Aucun arrêt à afficher pour le moment.</p>'
-                + '<p class="note">Down time · fichier Drive'
-                + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
+                + '<p class="small">' + t_html("dt_no_data") + '</p>'
+                + '<p class="note">' + t_html("dt_note")
+                + (t_html("prev_read_at", when=when) if when else "")
+                + t_html("prev_auto") + "</p>"
                 + links)
-        return _auth_page("Down time", "Down time", "", body, support_block(sess))
+        return _auth_page(t("dt_title"), t("dt_title"), "", body, support_block(sess))
 
     period = start.strftime("%d/%m/%Y")
     if days > 1:
-        period = start.strftime("%d/%m/%Y") + " → " + end.strftime("%d/%m/%Y")
+        period = start.strftime("%d/%m/%Y") + " \u2192 " + end.strftime("%d/%m/%Y")
     machine_rows = [{"label": m["id"], "min": float(m["min"]),
-                     "value": "%d min · %s" % (int(round(float(m["min"]))),
-                                               _dt_plural(int(m["stops"]), "arrêt"))}
+                     "value": "%d min \u00b7 %s" % (int(round(float(m["min"]))),
+                                                     t("dt_stops_n", n=int(m["stops"])))}
                     for m in (model.get("machines_top") or [])[:DT_TOP_MACHINES]]
-    cause_rows = [{"label": (c["code"] + (" · " + c["short"] if c.get("short") else "")),
+    cause_rows = [{"label": (c["code"] + (" \u00b7 " + c["short"] if c.get("short") else "")),
                    "min": float(c["min"]),
-                   "value": "%d min · %s" % (int(round(float(c["min"]))),
-                                             _dt_plural(int(c["stops"]), "arrêt"))}
+                   "value": "%d min \u00b7 %s" % (int(round(float(c["min"]))),
+                                                   t("dt_stops_n", n=int(c["stops"])))}
                   for c in (model.get("causes_top") or [])[:DT_TOP_CAUSES]]
     top_machine = max([row["min"] for row in machine_rows] + [1.0])
     top_cause = max([row["min"] for row in cause_rows] + [1.0])
@@ -6868,45 +7715,46 @@ def downtime_page(sess: Dict[str, Any], msg: str = "", tab: str = "") -> bytes:
     peak_min = float((model.get("hours") or [0.0] * 24)[peak_hour])
     under = rate <= target
     base = int(model.get("machines_base") or machines)
-    basis = ("Taux = temps d'arrêt ÷ (" + str(base) + " machines × " + str(days) + " jour"
-             + ("s" if days > 1 else "") + " × " + str(int(DT_SHIFT_MIN))
-             + " min) · même base que la feuille result du fichier")
 
     body = (
         warn
         + _dt_priorities_html(model)
         + '<div class="dtstats">'
-        + '<div class="dtstat wide"><span>Période couverte</span><b>' + html.escape(period)
-        + "</b><span>" + _dt_plural(days, "jour") + " de données</span></div>"
-        + '<div class="dtstat"><span>Arrêts</span><b>' + str(events) + "</b></div>"
-        + '<div class="dtstat"><span>Machines arrêtées</span><b>' + str(machines) + "</b></div>"
-        + '<div class="dtstat"><span>Temps d\'arrêt</span><b>' + _dt_hm(total_min) + "</b></div>"
-        + '<div class="dtstat ' + ("ok" if under else "bad") + '"><span>Taux d\'arrêt</span><b>'
-        + _dt_pct(rate, 2) + "</b><span>cible " + _dt_pct(target, 0) + "</span></div>"
+        + '<div class="dtstat wide"><span>' + t_html("dt_period") + '</span><b>'
+        + html.escape(period) + "</b><span>"
+        + t_html("dt_days", n=days) + "</span></div>"
+        + '<div class="dtstat"><span>' + t_html("dt_stops") + '</span><b>' + str(events)
+        + "</b></div>"
+        + '<div class="dtstat"><span>' + t_html("dt_machines_down") + '</span><b>' + str(machines)
+        + "</b></div>"
+        + '<div class="dtstat"><span>' + t_html("dt_down_time") + '</span><b>'
+        + _dt_hm(total_min) + "</b></div>"
+        + '<div class="dtstat ' + ("ok" if under else "bad") + '"><span>'
+        + t_html("dt_rate") + "</span><b>" + _dt_pct(rate, 2) + "</b><span>"
+        + t_html("dt_target", n=_dt_pct(target, 0)) + "</span></div>"
         + "</div>"
-        + '<p class="dtbasis">' + html.escape(basis) + "</p>"
-        + _dt_sec("Machines les plus arrêtées", "temps d'arrêt total")
+        + '<p class="dtbasis">' + t_html("dt_basis", machines=base, days=days,
+                                         minutes=int(DT_SHIFT_MIN)) + "</p>"
+        + _dt_sec(t("dt_top_machines"), t("dt_total_time"))
         + _dt_bars(machine_rows, top_machine)
-        + _dt_sec("Causes d'arrêt", "temps d'arrêt total")
+        + _dt_sec(t("dt_causes"), t("dt_total_time"))
         + _dt_bars(cause_rows, top_cause)
-        + _dt_sec("Machines × causes", "minutes d'arrêt")
+        + _dt_sec(t("dt_heat"), t("dt_minutes"))
         + _dt_heat_html(model)
-        + _dt_sec("Par heure", "minutes d'arrêt · pic à " + str(peak_hour) + " h ("
-                  + str(int(round(peak_min))) + " min)")
+        + _dt_sec(t("dt_by_hour"), t("dt_peak", hour=peak_hour, peak=int(round(peak_min))))
         + _dt_hours_html(model)
-        + _dt_sec("Par équipe", "part du temps d'arrêt")
+        + _dt_sec(t("dt_by_shift"), t("dt_share"))
         + _dt_shifts_html(model)
-        + _dt_sec("Tendance mensuelle", "cible " + _dt_pct(target, 0) + " en pointillés")
+        + _dt_sec(t("dt_monthly"), t("dt_target_dashed", n=_dt_pct(target, 0)))
         + _dt_monthly_html(model)
         + '<div id="plan"></div>'
-        + _dt_sec("Plan d'action", "5 par tableau · ✓ pour enregistrer")
+        + _dt_sec(t("dt_plan"), t("dt_plan_note"))
         + _dt_plan_html(model, msg, tab)
-        + '<p class="note">Down time · feuilles data et Sheet2 du fichier Drive'
-        + " · plan d'action dans " + html.escape(DT_PLAN_FILE)
-        + ((" · lu le " + when) if when else "") + " · mise à jour automatique (1 h)</p>"
+        + '<p class="note">' + t_html("dt_note") + t("dt_plan_file", file=html.escape(DT_PLAN_FILE))
+        + (t_html("prev_read_at", when=when) if when else "") + t_html("prev_auto") + "</p>"
         + links
     )
-    return _auth_page("Down time", "Down time", "", body, support_block(sess))
+    return _auth_page(t("dt_title"), t("dt_title"), "", body, support_block(sess))
 
 
 def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
@@ -6920,7 +7768,24 @@ def page_html(user: Optional[Dict[str, Any]] = None, path: str = "/") -> bytes:
     allowed_js = "null" if allowed is None else json.dumps(allowed, ensure_ascii=False).replace("<", "\\u003c")
     return (
         CATALOG_HTML.replace("__NAME__", name)
-        .replace("__FOOT__", foot)
+        .replace("__LANG__", cur_lang())
+        .replace("__DIR__", lang_dir())
+        .replace("__THEME_BOOT__", THEME_BOOT_JS)
+        .replace("__I18N__", ui_i18n_js())
+        .replace("__UIBAR__", ui_bar_html())
+        .replace("__UI_BAR_JS__", ui_bar_js())
+        .replace("__BACK__", t_html("back"))
+        .replace("__LOADING__", t_html("loading"))
+        .replace("__SEARCH_PH__", t_html("search_ph"))
+        .replace("__SEARCH_ARIA__", t_html("search_aria"))
+        .replace("__CAM_ARIA__", t_html("cam_aria"))
+        .replace("__CLEAR_ARIA__", t_html("clear_aria"))
+        .replace("__SECTIONS__", t_html("sections"))
+        .replace("__FILES__", t_html("files"))
+        .replace("__FOLDERS_ARIA__", t_html("folders_aria"))
+        .replace("__NOSCRIPT__", t_html("noscript"))
+        .replace("__UI_BAR_CSS__", UI_BAR_CSS)
+        .replace("__FOOT__", t_html("foot"))
         .replace("__WHO__", who_chip(user))
         .replace("__SUPPORT__", support_block(user, path))
         .replace("__ALLOWED__", allowed_js)
@@ -6945,8 +7810,8 @@ def manifest_json() -> str:
         "orientation": "portrait-primary",
         "background_color": "#0b1220",
         "theme_color": "#0b1220",
-        "lang": "fr",
-        "dir": "ltr",
+        "lang": cur_lang(),
+        "dir": lang_dir(),
         "categories": ["business", "productivity", "utilities"],
         "icons": [
             {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
@@ -9157,16 +10022,15 @@ mark.hit{background:#fde68a;color:#111827;border-radius:3px;padding:0 2px;
  scroll-margin-top:110px;box-shadow:0 0 0 2px #fde68a}
 mark.hit.cur{background:#f59e0b;box-shadow:0 0 0 2px #f59e0b}
 .pg{margin:18px 0 0;font-size:11px;color:var(--muted);text-align:center}
-@media (prefers-color-scheme:dark){
- :root{--bg:#0d1420;--card:#141d2b;--fg:#e8eef6;--muted:#93a4b7;--line:#243246}
- .bar{background:#141d2b}
- .btn.ghost{background:#1b2637;color:#e8eef6}
- .nav{background:#1b2637;color:#e8eef6;border-color:#243246}
- .note.warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
- .note.info{background:#0f2438;color:#93c5fd;border-color:#1e3a5f}
- mark.hit{background:#a16207;color:#fff7ed;box-shadow:0 0 0 2px #a16207}
- mark.hit.cur{background:#f59e0b;color:#1f2937}
-}
+/* dark (v61) */
+html[data-theme="dark"]{--bg:#0d1420;--card:#141d2b;--fg:#e8eef6;--muted:#93a4b7;--line:#243246}
+html[data-theme="dark"] .bar{background:#141d2b}
+html[data-theme="dark"] .btn.ghost{background:#1b2637;color:#e8eef6}
+html[data-theme="dark"] .nav{background:#1b2637;color:#e8eef6;border-color:#243246}
+html[data-theme="dark"] .note.warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
+html[data-theme="dark"] .note.info{background:#0f2438;color:#93c5fd;border-color:#1e3a5f}
+html[data-theme="dark"] mark.hit{background:#a16207;color:#fff7ed;box-shadow:0 0 0 2px #a16207}
+html[data-theme="dark"] mark.hit.cur{background:#f59e0b;color:#1f2937}
 """
 
 _PAGE_JS = """
@@ -9239,21 +10103,26 @@ def page_text_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]
     spans = _find_spans(text, term) if term else []
     body_html, hit_no = _page_lines_html(text, spans) if text else ("", 0)
 
-    head = ("<header><h1>" + (esc(title) or "Document") + "</h1><p>"
-            + ((esc(path) + " · ") if path else "") + "page " + str(page) + "</p></header>")
+    head = ("<header><h1>" + (esc(title) or t_html("pg_doc")) + "</h1><p>"
+            + ((esc(path) + " · ") if path else "") + t_html("pg_page", n=page) + "</p></header>")
 
     img_url = "/p/%s/%d" % (fid, page)
     if term:
         img_url += "?q=" + quote(term, safe="")
     bar = ['<div class="bar">',
            '<a class="btn" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
-           '<a class="btn ghost" href="' + esc(img_url) + '" rel="nofollow">الصورة</a>',
-           '<button class="btn ghost" type="button" onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">‹ Retour</button>']
+           '<a class="btn ghost" href="' + esc(img_url) + '" rel="nofollow">'
+           + t_html("pg_image") + '</a>',
+           '<button class="btn ghost" type="button" '
+           'onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">'
+           + t_html("back") + '</button>']
     if term and hit_no:
         bar.append('<span class="sp"></span>')
-        bar.append('<button class="nav" id="prev" type="button" onclick="__hitGo(-1)" aria-label="précédent">‹</button>')
+        bar.append('<button class="nav" id="prev" type="button" onclick="__hitGo(-1)" aria-label="'
+                   + t_html("pg_prev") + '">‹</button>')
         bar.append('<span class="occ" id="occ">1/' + str(hit_no) + '</span>')
-        bar.append('<button class="nav" id="next" type="button" onclick="__hitGo(1)" aria-label="suivant">›</button>')
+        bar.append('<button class="nav" id="next" type="button" onclick="__hitGo(1)" aria-label="'
+                   + t_html("pg_next") + '">›</button>')
     elif term:
         bar.append('<span class="sp"></span>')
     if term:
@@ -9262,28 +10131,29 @@ def page_text_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]
 
     notes = []
     if info is None:
-        notes.append('<div class="note warn"><b>هاد الصفحة ما كانتش في نص الفهرس.</b><br>'
-                     'Cette page n\'est pas dans l\'index du texte : ouvrez le PDF.</div>')
+        notes.append('<div class="note warn">' + t_html("pg_not_indexed") + '</div>')
     elif not text.strip():
-        notes.append('<div class="note warn"><b>هاد الصفحة ما فيهاش نص (PDF مصوّر/سكانّي).</b><br>'
-                     'Cette page ne contient pas de texte (PDF scanné) : ouvrez le PDF.</div>')
+        notes.append('<div class="note warn">' + t_html("pg_no_text") + '</div>')
     elif term and not hit_no:
-        notes.append('<div class="note warn"><b>الريفيرونس « ' + esc(term) + ' » ما لقيتوش في نص هاد الصفحة.</b><br>'
-                     'Référence introuvable dans le texte de cette page : ouvrez le PDF.</div>')
+        notes.append('<div class="note warn">'
+                     + t_html("pg_ref_absent", q=term) + '</div>')
     elif term and hit_no > 1:
-        notes.append('<div class="note info">' + str(hit_no) + ' occurrences · ' + str(hit_no)
-                     + ' تكرارات · استعمل ‹ › للتنقّل.</div>')
+        notes.append('<div class="note info">' + t_html("pg_occurrences", n=hit_no) + '</div>')
 
     page_html_str = (
-        "<!DOCTYPE html><html lang=\"fr\" dir=\"ltr\"><head><meta charset=\"utf-8\">"
+        "<!DOCTYPE html><html lang=\"" + cur_lang() + "\" dir=\"" + lang_dir()
+        + "\" data-theme=\"light\"><head><meta charset=\"utf-8\">"
+        "<script>" + THEME_BOOT_JS + "</script>"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">"
         "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
-        "<title>" + (esc(title) or "Document") + " · page " + str(page) + " · " + name + "</title>"
-        "<style>" + _PAGE_CSS + "</style></head><body>"
-        + head + "".join(bar)
+        "<title>" + (esc(title) or t_html("pg_doc")) + " · " + t_html("pg_page", n=page)
+        + " · " + name + "</title>"
+        "<style>" + _PAGE_CSS + UI_BAR_CSS + _VIEWER_BAR_CSS + "</style></head><body>"
+        + head + "".join(bar) + ui_bar_html()
         + "<main>" + "".join(notes) + body_html
-        + '<p class="pg">' + name + " · page " + str(page) + "</p></main>"
-        "<script>" + _PAGE_JS + "</script></body></html>"
+        + '<p class="pg">' + name + " · " + t_html("pg_page", n=page) + "</p></main>"
+        "<script>" + _PAGE_JS + "</script>"
+        "<script>" + ui_bar_js() + "</script></body></html>"
     )
     return page_html_str.encode("utf-8")
 
@@ -9295,6 +10165,12 @@ def page_text_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any]
 #   /p/<file_id>/<page>?q=<term>&view=text                  ->  العرض القديم (نص)
 # PyMuPDF كيتحمّل بشكل متأخر (lazy): إلا ما كانش مثبت، الموقع كيكمل بالنص.
 # ---------------------------------------------------------------------------
+_VIEWER_BAR_CSS = (
+    ".uibar{margin:8px 10px 4px}"
+    "html[dir=\"rtl\"] .bar .term,html[dir=\"rtl\"] .zlab{direction:ltr}"
+    "html[dir=\"rtl\"] .btn,html[dir=\"rtl\"] .nav{direction:ltr}"
+)
+
 PDF_MEM_BYTES = 40 * 1024 * 1024        # كاش الذاكرة للـ PDF
 IMG_MEM_BYTES = 24 * 1024 * 1024        # كاش الذاكرة للتصاور المولّدة
 PDF_DISK_BYTES = 192 * 1024 * 1024      # كاش القرص (كيبقى بين التشغيلات)
@@ -9757,19 +10633,18 @@ header p{margin:2px 0 0;font-size:11px;color:#9fb3c8;overflow-wrap:anywhere}
 .note b{font-weight:800}
 .load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
  font-size:13px;color:#475569;background:#dfe4ea}
-@media (prefers-color-scheme:dark){
- body{background:#0d1420;color:#e8eef6}
- header{background:#0b1220}
- .bar{background:#141d2b;border-color:#243246}
- .btn.ghost{background:#1b2637;color:#e8eef6;border-color:#243246}
- .nav{background:#1b2637;color:#e8eef6;border-color:#243246}
- .zlab{color:#cbd5e1}
- #stage{background:#0a1018}
- .note.warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
- .note.info{background:#0f2438;color:#93c5fd;border-color:#1e3a5f}
- .occ{background:#7c2d12;color:#fed7aa}
- .load{background:#0a1018;color:#94a3b8}
-}
+/* dark (v61) */
+html[data-theme="dark"] body{background:#0d1420;color:#e8eef6}
+html[data-theme="dark"] header{background:#0b1220}
+html[data-theme="dark"] .bar{background:#141d2b;border-color:#243246}
+html[data-theme="dark"] .btn.ghost{background:#1b2637;color:#e8eef6;border-color:#243246}
+html[data-theme="dark"] .nav{background:#1b2637;color:#e8eef6;border-color:#243246}
+html[data-theme="dark"] .zlab{color:#cbd5e1}
+html[data-theme="dark"] #stage{background:#0a1018}
+html[data-theme="dark"] .note.warn{background:#3a2a06;color:#fcd34d;border-color:#5a4109}
+html[data-theme="dark"] .note.info{background:#0f2438;color:#93c5fd;border-color:#1e3a5f}
+html[data-theme="dark"] .occ{background:#7c2d12;color:#fed7aa}
+html[data-theme="dark"] .load{background:#0a1018;color:#94a3b8}
 """
 
 _IMG_JS = """
@@ -9978,45 +10853,46 @@ def page_image_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any
     sel = max(0, min(int(sel or 0), max(0, len(rects) - 1)))
     zoom = max(60, min(560, int(zoom or 100)))
 
-    head = ("<header><h1>" + (esc(title) or "Document") + "</h1><p>"
-            + ((esc(path) + " · ") if path else "") + "page " + str(page)
+    head = ("<header><h1>" + (esc(title) or t_html("pg_doc")) + "</h1><p>"
+            + ((esc(path) + " · ") if path else "") + t_html("pg_page", n=page)
             + " / " + str(view.get("pages") or "") + "</p></header>")
 
     bar = ['<div class="bar">',
            '<a class="btn" id="pdflink" href="' + esc(pdf) + '" target="_blank" rel="noopener noreferrer">PDF ↗</a>',
-           '<a class="btn ghost mini" href="' + esc(text_url) + '" rel="nofollow">النص</a>',
+           '<a class="btn ghost mini" href="' + esc(text_url) + '" rel="nofollow">'
+           + t_html("pg_text") + '</a>',
            '<button class="btn ghost mini" type="button" '
-           'onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">‹ Retour</button>']
+           'onclick="if(history.length>1){history.back()}else{location.href=\'/\'}">'
+           + t_html("back") + '</button>']
     if term:
         bar.append('<span class="term" dir="auto">' + esc(term) + '</span>')
     bar.append('<span class="sp"></span>')
     if rects:
         if len(rects) > 1:
-            bar.append('<button class="nav" type="button" onclick="__hitGo(-1)" aria-label="précédent">‹</button>')
+            bar.append('<button class="nav" type="button" onclick="__hitGo(-1)" aria-label="'
+                       + t_html("pg_prev") + '">‹</button>')
         bar.append('<span class="occ" id="occ">1/' + str(len(rects)) + '</span>')
         if len(rects) > 1:
-            bar.append('<button class="nav" type="button" onclick="__hitGo(1)" aria-label="suivant">›</button>')
+            bar.append('<button class="nav" type="button" onclick="__hitGo(1)" aria-label="'
+                       + t_html("pg_next") + '">›</button>')
     bar.append('<span class="zgrp">')
-    bar.append('<button class="nav" type="button" onclick="__zoom(-1)" aria-label="zoom out">−</button>')
+    bar.append('<button class="nav" type="button" onclick="__zoom(-1)" aria-label="'
+               + t_html("pg_zoom_out") + '">−</button>')
     bar.append('<span class="zlab" id="zlab">' + str(zoom) + '%</span>')
-    bar.append('<button class="nav" type="button" onclick="__zoom(1)" aria-label="zoom in">+</button>')
+    bar.append('<button class="nav" type="button" onclick="__zoom(1)" aria-label="'
+               + t_html("pg_zoom_in") + '">+</button>')
     bar.append('</span></div>')
 
     notes: List[str] = []
     if term and src == "none":
-        notes.append('<div class="note warn"><span dir="rtl"><b>الريفيرونس « ' + esc(term)
-                     + ' » ماشي فـ نص هاد الصفحة (PDF مسكانّي؟).</b></span><br>'
-                     '<span dir="ltr">Référence introuvable dans le texte de cette page '
-                     '(PDF scanné ?) : le diagramme reste affiché.</span></div>')
+        notes.append('<div class="note warn">'
+                     + t_html("pg_ref_absent", q=term) + " "
+                     + t_html("pg_diagram") + '</div>')
     elif term and src == "parts":
-        notes.append('<div class="note info"><span dir="rtl">الريفيرونس كاملة ما تلقاتش: هادو المواضع '
-                     'ديال الأجزاء اللي لقيت (' + str(len(rects)) + ')</span><br>'
-                     '<span dir="ltr">Référence trouvée en partie seulement.</span></div>')
+        notes.append('<div class="note info">' + t_html("pg_ref_partial") + '</div>')
     elif term and len(rects) > 1:
-        notes.append('<div class="note info"><span dir="rtl">' + str(len(rects))
-                     + ' تكرارات · استعمل ‹ › للتنقّل بين البلايص</span><br>'
-                     + '<span dir="ltr">' + str(len(rects))
-                     + ' occurrences · utilisez ‹ › pour passer d\'un endroit à l\'autre</span></div>')
+        notes.append('<div class="note info">' + t_html("pg_occurrences", n=len(rects))
+                     + '</div>')
 
     js = (_IMG_JS
           .replace("__RECTS__", json.dumps([[round(float(v), 5) for v in r] for r in rects]))
@@ -10024,19 +10900,23 @@ def page_image_page(fid: str, page: int, term: str, info: Optional[Dict[str, Any
           .replace("__ZOOM__", str(zoom)))
 
     body = (
-        "<!DOCTYPE html><html lang=\"fr\" dir=\"ltr\"><head><meta charset=\"utf-8\">"
+        "<!DOCTYPE html><html lang=\"" + cur_lang() + "\" dir=\"" + lang_dir()
+        + "\" data-theme=\"light\"><head><meta charset=\"utf-8\">"
+        "<script>" + THEME_BOOT_JS + "</script>"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, "
         "maximum-scale=5, user-scalable=yes, viewport-fit=cover\">"
         "<meta name=\"theme-color\" content=\"#0b1220\"><meta name=\"robots\" content=\"noindex\">"
         "<meta name=\"color-scheme\" content=\"only light\">"
-        "<title>" + (esc(title) or "Document") + " · page " + str(page) + " · " + name + "</title>"
-        "<style>" + _IMG_CSS + "</style></head><body>"
-        + head + "".join(bar)
+        "<title>" + (esc(title) or t_html("pg_doc")) + " · " + t_html("pg_page", n=page)
+        + " · " + name + "</title>"
+        "<style>" + _IMG_CSS + UI_BAR_CSS + _VIEWER_BAR_CSS + "</style></head><body>"
+        + head + "".join(bar) + ui_bar_html()
         + "".join(notes)
         + '<div id="stage">'
         + '<div id="paper"><img id="img" src="' + esc(img_src)
-        + '" alt="page ' + str(page) + '" decoding="async"></div></div>"'
-        + "<script>" + js + "</script></body></html>"
+        + '" alt="' + t_html("pg_page", n=page) + '" decoding="async"></div></div>'
+        + "<script>" + js + "</script>"
+        "<script>" + ui_bar_js() + "</script></body></html>"
     )
     return body.encode("utf-8")
 
@@ -10301,6 +11181,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
     # ---- v37: الدخول والخروج والجلسة -----------------------------------
     def do_POST(self) -> None:  # noqa: N802
+        set_lang(_cookies(self).get(LANG_COOKIE, ""))
         path = urlsplit(self.path).path or "/"
         if path == "/login":
             self._handle_login()
@@ -10374,7 +11255,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         sess = session_of(self)
         if not (sess and sess.get("admin")) or not self._same_origin():
             self._send(
-                forbidden_page("Cette page est réservée à l'administrateur."),
+                forbidden_page(t("denied_admin")),
                 "text/html; charset=utf-8",
                 True,
                 cache="no-store",
@@ -10414,7 +11295,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         sess = session_of(self)
         if not (sess and sess.get("admin")) or not self._same_origin():
             self._send(
-                forbidden_page("Cette page est réservée à l'administrateur."),
+                forbidden_page(t("denied_admin")),
                 "text/html; charset=utf-8",
                 True,
                 cache="no-store",
@@ -10460,7 +11341,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
         sess = session_of(self)
         if not (sess and can_use(sess, SEC_DT)) or not self._same_origin():
             self._send(
-                forbidden_page("Cette page est réservée à l'administrateur."),
+                forbidden_page(t("denied_admin")),
                 "text/html; charset=utf-8",
                 True,
                 cache="no-store",
@@ -10580,6 +11461,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
     def _respond(self, send_body: bool) -> None:
         try:
+            set_lang(_cookies(self).get(LANG_COOKIE, ""))
             parts = urlsplit(self.path)
             path = parts.path or "/"
             query = parse_qs(parts.query)
@@ -10625,7 +11507,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             if path == "/staff":
                 if not (sess and sess.get("admin")):
                     self._send(
-                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        forbidden_page(t("denied_admin")),
                         "text/html; charset=utf-8",
                         send_body,
                         cache="no-store",
@@ -10642,7 +11524,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
             if path == "/online":
                 if not (sess and sess.get("admin")):
                     self._send(
-                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        forbidden_page(t("denied_admin")),
                         "text/html; charset=utf-8",
                         send_body,
                         cache="no-store",
@@ -10655,7 +11537,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 # v50: المدير دائما، وأي واحد عندو قسم Prévention. الباقي: نفس الرفض بحال /staff.
                 if not (sess and can_use(sess, SEC_PREV)):
                     self._send(
-                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        forbidden_page(t("denied_admin")),
                         "text/html; charset=utf-8",
                         send_body,
                         cache="no-store",
@@ -10673,7 +11555,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 # v53: المدير دائما، وأي واحد عندو قسم Down time. الباقي: نفس الرفض بحال /staff.
                 if not (sess and can_use(sess, SEC_DT)):
                     self._send(
-                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        forbidden_page(t("denied_admin")),
                         "text/html; charset=utf-8",
                         send_body,
                         cache="no-store",
@@ -10691,7 +11573,7 @@ class CatalogHandler(BaseHTTPRequestHandler):
                 # v54: ورقة الطباعة/PDF ديال Plan d'action - نفس بوابة /downtime.
                 if not (sess and can_use(sess, SEC_DT)):
                     self._send(
-                        forbidden_page("Cette page est réservée à l'administrateur."),
+                        forbidden_page(t("denied_admin")),
                         "text/html; charset=utf-8",
                         send_body,
                         cache="no-store",
@@ -10898,7 +11780,7 @@ def main() -> None:
     )
     if web_enabled():
         try:
-            start_web_server(name=str(config.get("shop_name") or "Catalogue"))
+            start_web_server()
         except Exception as exc:  # noqa: BLE001 - كتالوج الويب لا يعطّل البوت أبدا
             log.warning("كتالوج الويب لم يبدأ (%s) - البوت يكمل عمله.", exc)
     else:
